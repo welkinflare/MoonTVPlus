@@ -9,6 +9,8 @@
 
 // @ts-ignore 构建期由 opennextjs-cloudflare 生成
 import openNextWorker from './.open-next/worker.js';
+import type { D1DatabaseLike } from './src/lib/d1-migrations';
+import { createSchemaEnsurer } from './src/lib/worker-schema';
 import type { DurableObjectNamespace, ExecutionContext } from './src/worker/cf-runtime';
 
 // 转发 OpenNext 自带的具名导出（DOQueueHandler / DOShardedTagCache / BucketCachePurge）。
@@ -22,7 +24,20 @@ export { WatchRoomHub } from './src/worker/watch-room-hub';
 interface Env {
   WATCH_ROOM: DurableObjectNamespace;
   CRON_PASSWORD?: string;
+  /** D1 绑定。KV 模式或 Docker 部署可能没有，此时不做运行时迁移。 */
+  DB?: D1DatabaseLike;
   [key: string]: unknown;
+}
+
+// 建表函数按 isolate 缓存：同一个 Worker 实例只跑一次迁移，失败后自动清零重试。
+let schemaEnsurer: (() => Promise<void>) | null = null;
+
+function ensureSchema(env: Env): Promise<void> {
+  if (!env.DB) {
+    return Promise.resolve();
+  }
+  schemaEnsurer ??= createSchemaEnsurer(env.DB);
+  return schemaEnsurer();
 }
 
 export default {
@@ -37,6 +52,9 @@ export default {
       return env.WATCH_ROOM.get(id).fetch(request);
     }
 
+    // 其余请求都会碰数据库，先确保表结构就绪（全新 D1 的首次请求不能 500）。
+    await ensureSchema(env);
+
     return openNextWorker.fetch(request, env, ctx);
   },
 
@@ -44,6 +62,8 @@ export default {
   // wrangler.toml 里 CRON_WAIT_FOR_COMPLETION="true"，路由会等任务跑完再返回，
   // 所以这里 await（不要用 ctx.waitUntil —— 那是"先返回后台继续"的语义）。
   async scheduled(_event: unknown, env: Env, ctx: ExecutionContext): Promise<void> {
+    await ensureSchema(env);
+
     const password = env.CRON_PASSWORD || 'mtvpls';
     const url = new URL(`/api/cron/${password}`, 'https://internal.invalid');
     await openNextWorker.fetch(new Request(url), env, ctx);
