@@ -28,6 +28,13 @@ export interface SetupStorage {
     oidcSub?: string,
     enabledApis?: string[]
   ): Promise<void>;
+  /**
+   * 校验用户名 + 密码是否匹配。
+   *
+   * 创建后回读必须用它而不是 `getUserInfoV2`：后者会给 `USERNAME` 伪造一条
+   * 无密码哈希的 owner 记录，即使存储根本没写入也看起来“创建成功”。
+   */
+  verifyUserV2(userName: string, password: string): Promise<boolean>;
 }
 
 export const DEFAULT_SETUP_USERNAME = 'admin';
@@ -157,14 +164,12 @@ export async function createOwner(
     return;
   }
 
-  // 存储层可能没有真正写入（DbManager 对缺失的 createUserV2 静默 no-op），
-  // 所以插入后必须回读确认 owner 确实存在。
-  const created = await storage.getUserInfoV2(input.username);
-  if (!created) {
+  // 存储层可能没有真正写入（DbManager 对缺失的 createUserV2 静默 no-op）。
+  // 不能用 getUserInfoV2 回读确认：它会给 `USERNAME` 伪造一条没有密码哈希的
+  // owner 记录，静默没写也会“看起来成功”。用密码校验才能证明写入生效。
+  const verified = await storage.verifyUserV2(input.username, input.password);
+  if (!verified) {
     throw new Error('管理员创建失败：存储未写入用户');
-  }
-  if (created.role !== 'owner') {
-    throw new Error('管理员创建失败：同名用户已存在且不是管理员');
   }
 
   // owner 已存在，此时生成并持久化 auth_secret：登录签名与 middleware 注入

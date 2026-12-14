@@ -46,6 +46,7 @@ function statusStorage(total: number) {
     createUserV2: async () => {
       // getSetupStatus 不会写用户
     },
+    verifyUserV2: async () => false,
   };
 }
 
@@ -72,6 +73,7 @@ test('refuses to create a second owner', async () => {
     createUserV2: async () => {
       // 不应该被调用
     },
+    verifyUserV2: async () => false,
   };
   await expect(
     createOwner({ username: 'admin', password: '12345678' }, storage)
@@ -85,6 +87,7 @@ test('rejects short passwords', async () => {
     createUserV2: async () => {
       // 不应该被调用
     },
+    verifyUserV2: async () => false,
   };
   await expect(
     createOwner({ username: 'admin', password: 'short' }, storage)
@@ -93,6 +96,7 @@ test('rejects short passwords', async () => {
 
 test('treats a concurrent UNIQUE insert of the same owner as success', async () => {
   let created = false;
+  const verifyUserV2 = jest.fn(async () => false);
   const storage = {
     getUserListV2: async () => ({ users: [], total: created ? 1 : 0 }),
     getUserInfoV2: async () => (created ? { role: 'owner' } : null),
@@ -100,12 +104,14 @@ test('treats a concurrent UNIQUE insert of the same owner as success', async () 
       created = true;
       throw new Error('UNIQUE constraint failed: users.username');
     },
+    verifyUserV2,
   };
   await expect(
     createOwner({ username: 'admin', password: '12345678' }, storage)
   ).resolves.toBeUndefined();
-  // 赢家负责持久化 secret，输家不能另外生成一份。
+  // 赢家负责持久化 secret，输家不能另外生成一份；也不需要再验证密码。
   expect(mockedGetAuthSecret).not.toHaveBeenCalled();
+  expect(verifyUserV2).not.toHaveBeenCalled();
 });
 
 test('rejects a UNIQUE conflict when the same username is not an owner', async () => {
@@ -120,6 +126,7 @@ test('rejects a UNIQUE conflict when the same username is not an owner', async (
     createUserV2: async () => {
       throw new Error('UNIQUE constraint failed: users.username');
     },
+    verifyUserV2: async () => false,
   };
   await expect(
     createOwner({ username: 'admin', password: '12345678' }, storage)
@@ -130,15 +137,34 @@ test('rejects a UNIQUE conflict when the same username is not an owner', async (
 test('fails when the storage silently skips the insert', async () => {
   const storage = {
     getUserListV2: async () => ({ users: [], total: 0 }),
-    getUserInfoV2: async () => null,
+    // 伪造的 owner 记录：D1 的 getUserInfoV2 对 USERNAME always 返回 owner，
+    // 即使没有写入任何行。只看它无法发现“静默没写”。
+    getUserInfoV2: async () => ({ role: 'owner' }),
     createUserV2: async () => {
       // 模拟没有实现的存储：DbManager 静默 no-op
     },
+    verifyUserV2: async () => false,
   };
   await expect(
     createOwner({ username: 'admin', password: '12345678' }, storage)
   ).rejects.toThrow('管理员创建失败');
   expect(mockedGetAuthSecret).not.toHaveBeenCalled();
+});
+
+test('verifies the created owner password before succeeding', async () => {
+  const verifyUserV2 = jest.fn(async () => true);
+  const storage = {
+    getUserListV2: async () => ({ users: [], total: 0 }),
+    getUserInfoV2: async () => null,
+    createUserV2: async () => {
+      // 写入成功后由 verifyUserV2 证明
+    },
+    verifyUserV2,
+  };
+
+  await createOwner({ username: 'admin', password: '12345678' }, storage);
+
+  expect(verifyUserV2).toHaveBeenCalledWith('admin', '12345678');
 });
 
 test('persists the auth secret right after creating the owner', async () => {
@@ -151,6 +177,7 @@ test('persists the auth secret right after creating the owner', async () => {
       created.push([userName, password, role]);
       hasOwner = true;
     },
+    verifyUserV2: async () => hasOwner,
   };
 
   await createOwner({ username: 'admin', password: '12345678' }, storage);
