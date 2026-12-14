@@ -6,6 +6,8 @@ import {
   D1Migration,
   D1StatementLike,
   ensureD1Schema,
+  LEGACY_BASELINE_COLUMNS,
+  LEGACY_BASELINE_TABLES,
   splitSqlStatements,
 } from '@/lib/d1-migrations';
 
@@ -47,6 +49,11 @@ interface FakeD1Options {
   failStatement?: (sql: string) => Error | undefined;
   /** Runs at the start of `batch`, before anything is written. */
   beforeBatch?: (statements: FakeStatement[]) => void;
+  /**
+   * Runs after an applied-set query built its results, so a test can simulate a
+   * racing isolate whose commit only becomes visible on the next read.
+   */
+  afterAppliedRead?: (readIndex: number, db: FakeD1Database) => void;
 }
 
 class FakeStatement implements D1StatementLike {
@@ -86,6 +93,8 @@ class FakeD1Database implements D1DatabaseLike {
   readonly favoriteHasIsInvalid: boolean;
   readonly failStatement?: (sql: string) => Error | undefined;
   beforeBatch?: (statements: FakeStatement[]) => void;
+  afterAppliedRead?: (readIndex: number, db: FakeD1Database) => void;
+  appliedReads = 0;
 
   constructor(options: FakeD1Options = {}) {
     this.applied = new Set(options.applied ?? []);
@@ -94,6 +103,7 @@ class FakeD1Database implements D1DatabaseLike {
     this.favoriteHasIsInvalid = options.favoriteHasIsInvalid ?? false;
     this.failStatement = options.failStatement;
     this.beforeBatch = options.beforeBatch;
+    this.afterAppliedRead = options.afterAppliedRead;
   }
 
   /** Statements that are not `schema_migrations` bookkeeping. */
@@ -149,6 +159,26 @@ class FakeD1Database implements D1DatabaseLike {
       return null;
     }
 
+    // The legacy-baseline probe: table count from `sqlite_master`, column counts
+    // from `pragma_table_info`. Parse the table list so a drift in the production
+    // SQL (e.g. a forgotten table) shows up here.
+    if (/pragma_table_info/i.test(sql)) {
+      const tableList = /name IN \(([^)]*)\)/i.exec(sql)?.[1] ?? '';
+      const names = Array.from(tableList.matchAll(/'([^']+)'/g)).map(
+        (match) => match[1]
+      );
+      const columnCounts = Object.fromEntries(
+        LEGACY_BASELINE_COLUMNS.map(({ table, column }) => [
+          `${table}_${column}`,
+          this.columns.has(`${table}.${column}`) ? 1 : 0,
+        ])
+      );
+      return {
+        table_count: names.filter((name) => this.tables.has(name)).length,
+        ...columnCounts,
+      } as T;
+    }
+
     if (/FROM sqlite_master/i.test(sql)) {
       const name = String(statement.values[0] ?? '');
       return (this.tables.has(name) ? { name } : null) as T | null;
@@ -166,6 +196,10 @@ class FakeD1Database implements D1DatabaseLike {
       const results = Array.from(this.applied).map((filename) => ({
         filename,
       }));
+      this.appliedReads += 1;
+      // The snapshot above is already fixed, so a mutation here is only visible
+      // to the next read — exactly how a racing isolate's late commit behaves.
+      this.afterAppliedRead?.(this.appliedReads, this);
       return { results: results as unknown as T[] };
     }
 
@@ -280,9 +314,22 @@ test('seeds all migrations when the legacy database already has favorites.is_inv
   ).toBe(true);
 });
 
-test('seeds 001-007 when the legacy database only has core tables', async () => {
+/** Tables a migration creates, so tests can replay exactly what a racing isolate wrote. */
+function tablesCreatedBy(sql: string): string[] {
+  return Array.from(
+    sql.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/gi),
+    (match) => match[1]
+  );
+}
+
+test('seeds 001-007 only when the legacy database already has every 001-007 artifact', async () => {
   const migrations = loadRepoMigrations();
-  const db = new FakeD1Database({ tables: ['users', 'play_records'] });
+  const db = new FakeD1Database({
+    tables: [...LEGACY_BASELINE_TABLES],
+    columns: LEGACY_BASELINE_COLUMNS.map(
+      ({ table, column }) => `${table}.${column}`
+    ),
+  });
 
   const result = await ensureD1Schema(db, migrations);
 
@@ -299,12 +346,58 @@ test('seeds 001-007 when the legacy database only has core tables', async () => 
   expect(db.applied.has('008_web_push_notifications.sql')).toBe(true);
   expect(
     db.migrationStatements.some((sql) =>
-      /CREATE TABLE IF NOT EXISTS users/i.test(sql)
+      /CREATE TABLE IF NOT EXISTS (users|music_v2_history|manga_shelf|book_shelf)/i.test(
+        sql
+      )
     )
+  ).toBe(false);
+  expect(
+    db.migrationStatements.some((sql) => /ADD COLUMN new_episodes/i.test(sql))
   ).toBe(false);
   expect(db.migrationStatements[0]).toContain(
     'CREATE TABLE IF NOT EXISTS notification_push_subscriptions'
   );
+});
+
+test('does not seed the baseline when a racing isolate already applied only 001', async () => {
+  const migrations = loadRepoMigrations();
+  const initial = migrations[0];
+  expect(initial.filename).toBe('001_initial_schema.sql');
+  const initialTables = tablesCreatedBy(initial.sql);
+  // The premise: 001 is only a subset of the 001-007 artifact set.
+  expect(initialTables.length).toBeGreaterThan(0);
+  expect(initialTables.length).toBeLessThan(LEGACY_BASELINE_TABLES.length);
+
+  const db = new FakeD1Database();
+  db.afterAppliedRead = (readIndex) => {
+    if (readIndex !== 1) return;
+    // Another isolate committed 001 after our first read snapshotted an empty set.
+    db.applied.add(initial.filename);
+    initialTables.forEach((table) => db.tables.add(table));
+  };
+
+  const result = await ensureD1Schema(db, migrations);
+
+  // 001 is the only record we did not write, so the baseline seed never ran.
+  expect(result.applied).not.toContain(initial.filename);
+  expect(result.applied).toEqual(
+    expect.arrayContaining([
+      '002_add_music_play_records.sql',
+      '003_add_new_episodes_to_play_records.sql',
+      '004_add_tvbox_subscribe_token.sql',
+      '005_music_v2.sql',
+      '006_manga.sql',
+      '007_books.sql',
+    ])
+  );
+
+  const executed = db.migrationStatements.join('\n');
+  expect(executed).toContain('ALTER TABLE play_records ADD COLUMN new_episodes');
+  expect(executed).toContain('ALTER TABLE users ADD COLUMN tvbox_subscribe_token');
+  expect(executed).toContain('CREATE TABLE IF NOT EXISTS music_v2_history');
+  expect(executed).toContain('CREATE TABLE IF NOT EXISTS manga_shelf');
+  expect(executed).toContain('CREATE TABLE IF NOT EXISTS book_shelf');
+  expect(db.applied.size).toBe(16);
 });
 
 test('does not seed a brand-new database', async () => {
@@ -365,6 +458,32 @@ test('swallows a concurrent unique insert and rechecks applied set', async () =>
   });
   expect(db.migrationStatements).toEqual([]);
   expect(db.batches).toEqual([]);
+});
+
+test('waits out a concurrent atomic batch instead of replaying statements', async () => {
+  const db = new FakeD1Database();
+  const migration: D1Migration = {
+    filename: '008_web_push_notifications.sql',
+    sql: 'CREATE TABLE IF NOT EXISTS rebuilt (id INTEGER);',
+  };
+
+  // Our batch loses: the winning isolate has not committed yet.
+  db.beforeBatch = () => {
+    throw new Error('D1_ERROR: database is locked');
+  };
+  // The winner's commit only becomes visible during the backoff.
+  db.afterAppliedRead = (readIndex) => {
+    if (readIndex === 3) {
+      db.applied.add(migration.filename);
+    }
+  };
+
+  await expect(ensureD1Schema(db, [migration])).resolves.toEqual({
+    applied: [],
+  });
+  expect(db.migrationStatements).toEqual([]);
+  expect(db.applied.has(migration.filename)).toBe(true);
+  expect(db.appliedReads).toBeGreaterThanOrEqual(3);
 });
 
 test('rethrows unexpected errors with the migration filename', async () => {
