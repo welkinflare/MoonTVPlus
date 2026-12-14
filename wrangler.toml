@@ -10,11 +10,12 @@ minify = true
 directory = ".open-next/assets"
 binding = "ASSETS"
 
-# D1 数据库绑定
+# D1 数据库绑定。
+# 故意不写 database_id：Workers Builds 首次部署时会按 database_name
+# 自动创建 D1 并绑定，资源 ID 留在 Cloudflare 侧，不回写仓库。
 [[d1_databases]]
 binding = "DB"
 database_name = "moontvplus"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
 # 观影室的 Durable Object。
 # 单个 hub DO 装下所有房间：客户端是先建连、后 emit room:create/join，
@@ -33,10 +34,13 @@ new_sqlite_classes = ["WatchRoomHub"]
 crons = ["0 1 * * *"]
 
 # 注意：[vars] 必须留在文件最后。
-# cloudflare-deploy.yml 是用 `echo >> wrangler.toml` 追加环境变量的，
-# 追加的变量会落在文件末尾 —— 只有 [vars] 在最后它们才会进 [vars]。
+# 部署走 Workers Builds（或 Dashboard 连接仓库）时，环境变量由平台注入，
+# 这里只放仓库内的默认值。不要在这里写 PASSWORD：
+# 未设置时会走首次访问的 /setup 引导创建站长密码。
 [vars]
 NODE_ENV = "production"
 BUILD_TARGET = "cloudflare"
 # cron 路由等任务真正结束再返回（CF 上不需要 Vercel 那套"先返回 202 再后台跑"）
 CRON_WAIT_FOR_COMPLETION = "true"
+# 站长用户名。想换名字就改这里后再首次部署；setup 只负责设置密码。
+USERNAME = "admin"

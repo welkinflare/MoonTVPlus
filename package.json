@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "pnpm gen:manifest && node server.js",
     "build": "pnpm gen:manifest && next build",
-    "build:cloudflare": "BUILD_TARGET=cloudflare pnpm gen:manifest && BUILD_TARGET=cloudflare npx @opennextjs/cloudflare build",
+    "build:cloudflare": "node scripts/generate-d1-migrations.js && cross-env BUILD_TARGET=cloudflare NEXT_PUBLIC_STORAGE_TYPE=d1 pnpm gen:manifest && cross-env BUILD_TARGET=cloudflare NEXT_PUBLIC_STORAGE_TYPE=d1 pnpm exec opennextjs-cloudflare build",
     "start": "NODE_ENV=production node server.js",
     "preview:cloudflare": "wrangler dev",
     "deploy:cloudflare": "wrangler deploy",
@@ -114,6 +114,7 @@
     "@typescript-eslint/eslint-plugin": "^5.62.0",
     "@typescript-eslint/parser": "^5.62.0",
     "autoprefixer": "^10.4.20",
+    "cross-env": "^7.0.3",
     "edgeone": "^1.6.2",
     "eslint": "^8.57.1",
     "eslint-config-next": "^14.2.23",
@@ -128,7 +129,8 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^4.9.5",
     "vercel": "^50.4.10",
-    "webpack-obfuscator": "^3.5.1"
+    "webpack-obfuscator": "^3.5.1",
+    "wrangler": "4.60.0"
   },
   "packageManager": "pnpm@10.14.0"
 }

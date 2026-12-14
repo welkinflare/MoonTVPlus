@@ -18,6 +18,17 @@ const isCloudflare = process.env.CF_PAGES === '1' || process.env.BUILD_TARGET ==
 const isEdgeOne = process.env.EDGEONE_PAGES === '1' || process.env.BUILD_TARGET === 'edgeone';
 const isEdgeBuild = isCloudflare || isEdgeOne;
 
+// Cloudflare 只支持 D1 与 Workers KV；其他存储后端（sqlite/redis/upstash/
+// postgres/turso）保留给 Docker/自托管，但绝不能打进 Worker 产物。
+if (isCloudflare) {
+  const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE;
+  if (storageType !== 'd1' && storageType !== 'kv') {
+    throw new Error(
+      `Cloudflare build requires NEXT_PUBLIC_STORAGE_TYPE=d1 or kv (got: ${storageType ?? 'unset'})`
+    );
+  }
+}
+
 const optimizedPackageImports = [
   '@dnd-kit/core',
   '@dnd-kit/modifiers',
