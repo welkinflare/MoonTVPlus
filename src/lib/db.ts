@@ -67,7 +67,7 @@ function createStorage(): IStorage {
       // 动态导入 D1Storage 以避免客户端打包
       const { D1Storage } = require('./d1.db');
       return new D1Storage(d1Adapter);
-    case 'kv':
+    case 'kv': {
       // CloudflareKvStorage 只能在服务端使用（Workers KV 绑定只在 Worker 里存在）
       if (typeof window !== 'undefined') {
         throw new Error(
@@ -76,8 +76,10 @@ function createStorage(): IStorage {
       }
       const kvBinding = getKvBinding();
       // 动态导入 CloudflareKvStorage 以避免客户端打包
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { CloudflareKvStorage } = require('./kv.db');
       return new CloudflareKvStorage(kvBinding);
+    }
     case 'postgres':
       // PostgresStorage 只能在服务端使用，客户端会报错
       if (typeof window !== 'undefined') {
@@ -220,6 +222,7 @@ function getKvBinding(): any {
         // 懒加载：第一次访问时才获取真实的 KV 绑定
         if (!cachedBinding) {
           try {
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
             const { getCloudflareContext } = require('@opennextjs/cloudflare');
             const { env } = getCloudflareContext();
 
