@@ -1,7 +1,12 @@
 import { TextEncoder as NodeTextEncoder } from 'node:util';
 
-import { CloudflareKvStorage } from '@/lib/kv.db';
-import { CloudflareKvAdapter, KvKeyTooLongError } from '@/lib/kv-adapter';
+import { CloudflareKvStorage, createKvRetry } from '@/lib/kv.db';
+import {
+  CloudflareKvAdapter,
+  KvCorruptValueError,
+  KvKeyTooLongError,
+  KvOperationLimitError,
+} from '@/lib/kv-adapter';
 import type { KVNamespaceLike } from '@/lib/kv-types';
 
 // jest-environment-jsdom 27 没有 TextEncoder，但 Workers 运行时与 Node 都有。
@@ -270,6 +275,74 @@ test('del removes hash fields across list pages', async () => {
   ).toEqual([]);
 });
 
+// ---------- corrupt values / operation budget ----------
+
+test('throws KvCorruptValueError instead of overwriting corrupt json', async () => {
+  const kv = createMemoryKv();
+  const adapter = new CloudflareKvAdapter(kv);
+  kv.store.set('l:u:a:bad', '{not-json');
+  kv.store.set('z:u:a:bad', '{"score":1}');
+
+  await expect(adapter.lPush('u:a:bad', 'x')).rejects.toBeInstanceOf(
+    KvCorruptValueError
+  );
+  await expect(adapter.lRange('u:a:bad', 0, -1)).rejects.toBeInstanceOf(
+    KvCorruptValueError
+  );
+  await expect(
+    adapter.zAdd('u:a:bad', { score: 1, value: 'x' })
+  ).rejects.toBeInstanceOf(KvCorruptValueError);
+
+  const parseError = await adapter
+    .lRange('u:a:bad', 0, -1)
+    .then(() => null)
+    .catch((err: unknown) => err as KvCorruptValueError);
+  expect(parseError?.physicalKey).toBe('l:u:a:bad');
+
+  // 损坏的值必须原样保留，等待人工处理。
+  expect(kv.store.get('l:u:a:bad')).toBe('{not-json');
+  expect(kv.store.get('z:u:a:bad')).toBe('{"score":1}');
+});
+
+test('translates the platform operation limit into KvOperationLimitError', async () => {
+  const kv = createMemoryKv();
+  const adapter = new CloudflareKvAdapter(kv);
+  await adapter.hSet('u:a:big', 'field', 'value');
+
+  kv.get = async () => {
+    throw new Error('Too many API requests by single Worker invocation');
+  };
+
+  await expect(adapter.hGetAll('u:a:big')).rejects.toBeInstanceOf(
+    KvOperationLimitError
+  );
+  await expect(adapter.hGetAll('u:a:big')).rejects.toThrow(/operation limit/i);
+});
+
+test('hGetAll bounds in-flight field reads', async () => {
+  const kv = createMemoryKv();
+  const adapter = new CloudflareKvAdapter(kv);
+  await seedHashFields(adapter, 'u:a:big', 120);
+
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const originalGet = kv.get;
+  kv.get = async (key) => {
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    try {
+      return await originalGet(key);
+    } finally {
+      inFlight -= 1;
+    }
+  };
+
+  const all = await adapter.hGetAll('u:a:big');
+  expect(Object.keys(all)).toHaveLength(120);
+  expect(maxInFlight).toBeGreaterThan(0);
+  expect(maxInFlight).toBeLessThanOrEqual(50);
+});
+
 // ---------- key length ----------
 
 test('throws KvKeyTooLongError for keys over 512 bytes', async () => {
@@ -330,7 +403,9 @@ test('retries transient kv failures but not permanent ones', async () => {
   kv.put = async (key, value) => {
     if (transientFailures > 0) {
       transientFailures -= 1;
-      throw new Error('429 Too Many Requests');
+      // network 类错误走 100ms * attempt 的快速退避，避免测试变慢；
+      // 429 的秒级退避由下面的 createKvRetry 测试覆盖。
+      throw new Error('network connection reset');
     }
     return originalPut(key, value);
   };
@@ -348,4 +423,47 @@ test('retries transient kv failures but not permanent ones', async () => {
     'invalid key'
   );
   expect(permanentAttempts).toBe(1);
+});
+
+test('backs off at least one second for rate limit errors', async () => {
+  const delays: number[] = [];
+  const retry = createKvRetry({
+    sleep: async (ms) => {
+      delays.push(ms);
+    },
+    random: () => 0,
+  });
+
+  let attempts = 0;
+  const operation = async () => {
+    attempts += 1;
+    throw new Error('429 Too Many Requests');
+  };
+
+  await expect(retry(operation)).rejects.toThrow('429');
+  expect(attempts).toBe(3);
+  // 第 1、2 次失败后的退避都必须 ≥ 1s（1000ms * attempt）。
+  expect(delays).toHaveLength(2);
+  expect(delays[0]).toBeGreaterThanOrEqual(1000);
+  expect(delays[1]).toBeGreaterThanOrEqual(1000);
+  expect(delays[1]).toBeGreaterThan(delays[0]);
+});
+
+test('does not retry errors that do not look transient', async () => {
+  const delays: number[] = [];
+  const retry = createKvRetry({
+    sleep: async (ms) => {
+      delays.push(ms);
+    },
+  });
+
+  let attempts = 0;
+  const operation = async () => {
+    attempts += 1;
+    throw new Error('invalid key');
+  };
+
+  await expect(retry(operation)).rejects.toThrow('invalid key');
+  expect(attempts).toBe(1);
+  expect(delays).toEqual([]);
 });

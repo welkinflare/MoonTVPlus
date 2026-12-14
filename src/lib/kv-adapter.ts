@@ -15,6 +15,52 @@ const KV_MAX_KEY_BYTES = 512;
 // list() 每页条数
 const KV_LIST_PAGE_SIZE = 1000;
 
+// 单次请求内并发 KV 操作的上限。Workers 平台对每次 invocation 的
+// KV+D1+fetch 操作数有总上限（约 1000），这里限制的是同时在途的请求数，
+// 避免大 hash 一次性打满连接；它不能突破平台的调用总量上限。
+const KV_MAX_CONCURRENT_OPS = 50;
+
+// 平台“单次 Worker 调用操作数超限”的错误文案（别名可能随 wrangler 版本变化）。
+const KV_OPERATION_LIMIT_PATTERN =
+  /too many (api )?requests|single worker invocation|operation limit|exceeded.*(requests|operations)/i;
+
+function describeError(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}
+
+/**
+ * 以固定并发度执行 mapper，保持结果顺序。
+ * 用于 hGetAll / 批量删除这类“每个 field 一次 KV 操作”的场景，
+ * 避免一个 Promise.all 同时发起上千个请求。
+ */
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  mapper: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+
+  const workerCount = Math.min(limit, items.length);
+  const workers: Promise<void>[] = [];
+  for (let worker = 0; worker < workerCount; worker += 1) {
+    workers.push(
+      (async () => {
+        for (;;) {
+          const index = nextIndex;
+          nextIndex += 1;
+          if (index >= items.length) return;
+          results[index] = await mapper(items[index]);
+        }
+      })()
+    );
+  }
+
+  await Promise.all(workers);
+  return results;
+}
+
 // 模块级写锁：同一 logical key 的 read-modify-write 串行执行。
 // 进程内串行化，多 isolate 并发仍是 last-write-wins（KV 本身无事务）。
 const writeQueues = new Map<string, Promise<void>>();
@@ -100,14 +146,100 @@ export class KvKeyTooLongError extends Error {
 }
 
 /**
+ * KV 里该是 JSON 数组的值损坏了（无法解析，或解析出来不是数组）。
+ * 绝不能把它当成 `[]` 再写回去：那会静默清空用户的列表/集合。
+ */
+export class KvCorruptValueError extends Error {
+  readonly physicalKey: string;
+
+  constructor(physicalKey: string, reason: string) {
+    super(
+      `KV value at "${physicalKey}" is not a JSON array (${reason}); ` +
+        'refusing to overwrite it'
+    );
+    this.name = 'KvCorruptValueError';
+    this.physicalKey = physicalKey;
+    Object.setPrototypeOf(this, KvCorruptValueError.prototype);
+  }
+}
+
+/**
+ * 平台拒绝了操作：单次 Worker invocation 的 KV/D1/fetch 操作数超限。
+ * 换成显式错误，提示调用方拆分大 hash 或减少单次读取的 field 数量。
+ */
+export class KvOperationLimitError extends Error {
+  readonly operation: string;
+
+  constructor(operation: string, detail: string) {
+    super(
+      `KV ${operation} exceeded the Workers per-invocation operation limit ` +
+        `(about 1000 KV/D1/fetch operations): ${detail}. ` +
+        'Split large hashes or read fewer fields per request.'
+    );
+    this.name = 'KvOperationLimitError';
+    this.operation = operation;
+    Object.setPrototypeOf(this, KvOperationLimitError.prototype);
+  }
+}
+
+/**
  * `RedisAdapter` 的 Workers KV 实现。
  *
  * KV 没有 hash/list/set/zset，全部用 JSON 文档或逐 field 的独立 entry 模拟：
  * - hash 每个 field 一个 entry，避免整块重写导致并发丢字段；
  * - list/set/zset 存单个 JSON 数组，读改写用进程内锁串行化。
+ *
+ * 操作预算：hash 每个 field 需要一次 `get`，Workers 每次 invocation 的
+ * KV+D1+fetch 操作总数约 1000，所以单个 hash 实际应控制在几百个 field；
+ * 分页/并发限制只能避免一次列出或拉取过多数据，不能突破平台总量上限。
  */
 export class CloudflareKvAdapter implements RedisAdapter {
   constructor(private readonly kv: KVNamespaceLike) {}
+
+  // ---------- kv call wrappers ----------
+
+  /** 把平台的“操作数超限”错误翻译成显式类型，其余错误原样抛出。 */
+  private fail(operation: string, error: unknown): never {
+    const detail = describeError(error);
+    if (KV_OPERATION_LIMIT_PATTERN.test(detail)) {
+      throw new KvOperationLimitError(operation, detail);
+    }
+    throw error;
+  }
+
+  private async kvGet(key: string): Promise<string | null> {
+    try {
+      return await this.kv.get(key);
+    } catch (error) {
+      this.fail(`get "${key}"`, error);
+    }
+  }
+
+  private async kvPut(key: string, value: string): Promise<void> {
+    try {
+      await this.kv.put(key, value);
+    } catch (error) {
+      this.fail(`put "${key}"`, error);
+    }
+  }
+
+  private async kvDelete(key: string): Promise<void> {
+    try {
+      await this.kv.delete(key);
+    } catch (error) {
+      this.fail(`delete "${key}"`, error);
+    }
+  }
+
+  private async kvList(
+    options: Parameters<KVNamespaceLike['list']>[0]
+  ): Promise<Awaited<ReturnType<KVNamespaceLike['list']>>> {
+    try {
+      return await this.kv.list(options);
+    } catch (error) {
+      this.fail(`list "${options?.prefix ?? ''}"`, error);
+    }
+  }
 
   // ---------- key helpers ----------
 
@@ -163,7 +295,7 @@ export class CloudflareKvAdapter implements RedisAdapter {
     let cursor: string | undefined;
 
     for (;;) {
-      const page = await this.kv.list({
+      const page = await this.kvList({
         prefix,
         limit: KV_LIST_PAGE_SIZE,
         ...(cursor === undefined ? {} : { cursor }),
@@ -183,15 +315,24 @@ export class CloudflareKvAdapter implements RedisAdapter {
     return names;
   }
 
+  /**
+   * 读取 JSON 数组。缺失（null）返回 `[]`，但**损坏的值必须报错**：
+   * 把解析失败当成空数组再写回会静默清空用户数据。
+   */
   private async readJsonArray<T>(physicalKey: string): Promise<T[]> {
-    const raw = await this.kv.get(physicalKey);
+    const raw = await this.kvGet(physicalKey);
     if (raw === null) return [];
+
+    let parsed: unknown;
     try {
-      const parsed = JSON.parse(raw) as unknown;
-      return Array.isArray(parsed) ? (parsed as T[]) : [];
+      parsed = JSON.parse(raw) as unknown;
     } catch {
-      return [];
+      throw new KvCorruptValueError(physicalKey, 'invalid json');
     }
+    if (!Array.isArray(parsed)) {
+      throw new KvCorruptValueError(physicalKey, 'not an array');
+    }
+    return parsed as T[];
   }
 
   private async writeJsonArray<T>(
@@ -199,10 +340,10 @@ export class CloudflareKvAdapter implements RedisAdapter {
     values: T[]
   ): Promise<void> {
     if (values.length === 0) {
-      await this.kv.delete(physicalKey);
+      await this.kvDelete(physicalKey);
       return;
     }
-    await this.kv.put(physicalKey, JSON.stringify(values));
+    await this.kvPut(physicalKey, JSON.stringify(values));
   }
 
   // ---------- hash ----------
@@ -229,17 +370,17 @@ export class CloudflareKvAdapter implements RedisAdapter {
       for (let index = 0; index < entries.length; index += 1) {
         const fieldValue = entries[index][1];
         const physicalKey = physicalKeys[index];
-        if ((await this.kv.get(physicalKey)) === null) {
+        if ((await this.kvGet(physicalKey)) === null) {
           created += 1;
         }
-        await this.kv.put(physicalKey, fieldValue);
+        await this.kvPut(physicalKey, fieldValue);
       }
       return created;
     });
   }
 
   async hGet(key: string, field: string): Promise<string | null> {
-    return this.kv.get(this.hashKey(key, field));
+    return this.kvGet(this.hashKey(key, field));
   }
 
   async hGetAll(key: string): Promise<Record<string, string>> {
@@ -248,11 +389,14 @@ export class CloudflareKvAdapter implements RedisAdapter {
     this.assertKey(prefix, key);
 
     const names = await this.listNames(prefix);
-    const values = await Promise.all(
-      names.map(async (name) => {
+    // 每个 field 一次 get：用固定并发度分块，避免一次打满上千个请求。
+    const values = await mapWithConcurrency(
+      names,
+      KV_MAX_CONCURRENT_OPS,
+      async (name) => {
         const field = name.slice(prefix.length);
-        return [field, await this.kv.get(name)] as const;
-      })
+        return [field, await this.kvGet(name)] as const;
+      }
     );
 
     const result: Record<string, string> = {};
@@ -272,8 +416,8 @@ export class CloudflareKvAdapter implements RedisAdapter {
     return withKeyLock(key, async () => {
       let removed = 0;
       for (const physicalKey of physicalKeys) {
-        if ((await this.kv.get(physicalKey)) !== null) {
-          await this.kv.delete(physicalKey);
+        if ((await this.kvGet(physicalKey)) !== null) {
+          await this.kvDelete(physicalKey);
           removed += 1;
         }
       }
@@ -284,11 +428,11 @@ export class CloudflareKvAdapter implements RedisAdapter {
   // ---------- string ----------
 
   async set(key: string, value: string): Promise<void> {
-    await this.kv.put(this.stringKey(key), value);
+    await this.kvPut(this.stringKey(key), value);
   }
 
   async get(key: string): Promise<string | null> {
-    return this.kv.get(this.stringKey(key));
+    return this.kvGet(this.stringKey(key));
   }
 
   async del(keys: string | string[]): Promise<number> {
@@ -308,15 +452,18 @@ export class CloudflareKvAdapter implements RedisAdapter {
     let existed = false;
 
     const stringKey = this.stringKey(key);
-    if ((await this.kv.get(stringKey)) !== null) {
-      await this.kv.delete(stringKey);
+    if ((await this.kvGet(stringKey)) !== null) {
+      await this.kvDelete(stringKey);
       existed = true;
     }
 
     const hashPrefix = this.hashPrefix(key);
     const hashNames = await this.listNames(hashPrefix);
-    for (const name of hashNames) {
-      await this.kv.delete(name);
+    // 分块删除：大 hash 一次删除上千个 field 会触发平台操作数上限。
+    await mapWithConcurrency(hashNames, KV_MAX_CONCURRENT_OPS, async (name) => {
+      await this.kvDelete(name);
+    });
+    if (hashNames.length > 0) {
       existed = true;
     }
 
@@ -326,8 +473,8 @@ export class CloudflareKvAdapter implements RedisAdapter {
       this.sortedSetKey(key),
     ];
     for (const physicalKey of arrayKeys) {
-      if ((await this.kv.get(physicalKey)) !== null) {
-        await this.kv.delete(physicalKey);
+      if ((await this.kvGet(physicalKey)) !== null) {
+        await this.kvDelete(physicalKey);
         existed = true;
       }
     }
@@ -340,12 +487,12 @@ export class CloudflareKvAdapter implements RedisAdapter {
 
     for (const key of keys) {
       const stringKey = this.stringKey(key);
-      if ((await this.kv.get(stringKey)) !== null) {
+      if ((await this.kvGet(stringKey)) !== null) {
         count += 1;
         continue;
       }
 
-      const hashPage = await this.kv.list({
+      const hashPage = await this.kvList({
         prefix: this.hashPrefix(key),
         limit: 1,
       });
@@ -360,7 +507,7 @@ export class CloudflareKvAdapter implements RedisAdapter {
         this.sortedSetKey(key),
       ];
       for (const physicalKey of arrayKeys) {
-        if ((await this.kv.get(physicalKey)) !== null) {
+        if ((await this.kvGet(physicalKey)) !== null) {
           count += 1;
           break;
         }
