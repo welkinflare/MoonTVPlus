@@ -1,3 +1,14 @@
+jest.mock('@/lib/db', () => ({
+  db: {
+    getGlobalValue: jest.fn(),
+    setGlobalValue: jest.fn(),
+  },
+}));
+
+import {
+  clearAuthSecretCache as clearServerAuthSecretCache,
+  getAuthSecret,
+} from '@/lib/auth-secret';
 import {
   AUTH_SECRET_KEY,
   clearAuthSecretCache,
@@ -8,7 +19,15 @@ import {
   readStoredUserCount,
   resolveAuthSecretValue,
   resolveInjectedSecret,
+  selectMiddlewareSecret,
 } from '@/lib/auth-secret-core';
+import type { D1DatabaseLike } from '@/lib/d1-migrations';
+import { db } from '@/lib/db';
+
+const mockedDb = db as unknown as {
+  getGlobalValue: jest.Mock<Promise<string | null>, [string]>;
+  setGlobalValue: jest.Mock<Promise<void>, [string, string]>;
+};
 
 beforeEach(() => {
   clearAuthSecretCache();
@@ -154,4 +173,235 @@ test('does not redirect when a secret exists', () => {
       pathname: '/setup',
     })
   ).toBeNull();
+});
+
+test('does not rotate the stored secret when reading it fails', async () => {
+  const kv = fakeKv({
+    'z:user:list': JSON.stringify([{ score: 1, value: 'admin' }]),
+  });
+  const get = kv.get;
+  kv.get = async (key: string) => {
+    if (key === 'k:global:auth_secret') {
+      throw new Error('transient kv read failure');
+    }
+    return get(key);
+  };
+
+  await expect(resolveInjectedSecret({ KV: kv })).resolves.toBeNull();
+  expect(kv.store.has('k:global:auth_secret')).toBe(false);
+});
+
+// ---------- middleware secret selection ----------
+
+describe('selectMiddlewareSecret', () => {
+  test('uses PASSWORD when set, on a cloudflare build', () => {
+    expect(
+      selectMiddlewareSecret({
+        password: 'pw',
+        headerSecret: 'injected',
+        isCloudflareBuild: true,
+      })
+    ).toBe('pw');
+  });
+
+  test('uses PASSWORD when set, outside cloudflare', () => {
+    expect(
+      selectMiddlewareSecret({
+        password: 'pw',
+        headerSecret: 'attacker',
+        isCloudflareBuild: false,
+      })
+    ).toBe('pw');
+  });
+
+  test('trusts the injected header on a cloudflare build without PASSWORD', () => {
+    expect(
+      selectMiddlewareSecret({
+        password: undefined,
+        headerSecret: 'injected',
+        isCloudflareBuild: true,
+      })
+    ).toBe('injected');
+  });
+
+  test('ignores the header outside cloudflare, so a client cannot pick the key', () => {
+    expect(
+      selectMiddlewareSecret({
+        password: undefined,
+        headerSecret: 'attacker',
+        isCloudflareBuild: false,
+      })
+    ).toBe('');
+    expect(
+      selectMiddlewareSecret({
+        password: '',
+        headerSecret: null,
+        isCloudflareBuild: false,
+      })
+    ).toBe('');
+  });
+
+  test('returns an empty secret when a cloudflare build injected nothing', () => {
+    expect(
+      selectMiddlewareSecret({
+        password: undefined,
+        headerSecret: null,
+        isCloudflareBuild: true,
+      })
+    ).toBe('');
+  });
+});
+
+// ---------- D1 path ----------
+
+type D1Handler = (sql: string, values: unknown[]) => unknown;
+
+function fakeD1(handler: D1Handler): D1DatabaseLike {
+  const database = {
+    prepare(sql: string) {
+      let values: unknown[] = [];
+      const statement = {
+        bind(...next: unknown[]) {
+          values = next;
+          return statement;
+        },
+        async first<T = Record<string, unknown>>(): Promise<T | null> {
+          return (await handler(sql, values)) as T | null;
+        },
+        async all<T = Record<string, unknown>>() {
+          return { results: [] as T[] };
+        },
+        async run(): Promise<unknown> {
+          await handler(sql, values);
+          return { success: true };
+        },
+      };
+      return statement;
+    },
+    async batch() {
+      return [];
+    },
+  };
+  return database as unknown as D1DatabaseLike;
+}
+
+test('reads the secret from global_config through D1', async () => {
+  const calls: Array<{ sql: string; values: unknown[] }> = [];
+  const d1 = fakeD1((sql, values) => {
+    calls.push({ sql, values });
+    return { value: 'd1-secret' };
+  });
+
+  await expect(readAuthSecret({ DB: d1 })).resolves.toBe('d1-secret');
+  expect(calls).toHaveLength(1);
+  expect(calls[0].sql).toContain('FROM global_config');
+  expect(calls[0].values).toEqual([AUTH_SECRET_KEY]);
+});
+
+test('counts users through D1', async () => {
+  const calls: string[] = [];
+  const d1 = fakeD1((sql) => {
+    calls.push(sql);
+    return { count: 3 };
+  });
+
+  await expect(readStoredUserCount({ DB: d1 })).resolves.toBe(3);
+  expect(calls[0]).toContain('COUNT(*)');
+  expect(calls[0]).toContain('FROM users');
+});
+
+test('persists the secret through the global_config upsert', async () => {
+  const calls: Array<{ sql: string; values: unknown[] }> = [];
+  const d1 = fakeD1((sql, values) => {
+    calls.push({ sql, values });
+    return null;
+  });
+
+  await persistAuthSecret({ DB: d1 }, 'generated-secret');
+
+  expect(calls).toHaveLength(1);
+  expect(calls[0].sql).toContain('INSERT INTO global_config');
+  expect(calls[0].sql).toContain('ON CONFLICT(key) DO UPDATE');
+  expect(calls[0].values[0]).toBe(AUTH_SECRET_KEY);
+  expect(calls[0].values[1]).toBe('generated-secret');
+  expect(typeof calls[0].values[2]).toBe('number');
+});
+
+test('bootstraps a secret for legacy D1 instances with users', async () => {
+  const d1 = fakeD1((sql, values) => {
+    if (sql.includes('FROM global_config')) {
+      return null;
+    }
+    if (sql.includes('COUNT(*)')) {
+      return { count: 1 };
+    }
+    if (sql.includes('INSERT INTO global_config')) {
+      expect(values[1]).toMatch(/^[0-9a-f-]{64,}$/i);
+      return null;
+    }
+    throw new Error(`unexpected sql: ${sql}`);
+  });
+
+  const secret = await resolveInjectedSecret({ DB: d1 });
+  expect(secret).toMatch(/^[0-9a-f-]{64,}$/i);
+});
+
+// ---------- getAuthSecret (server routes) ----------
+
+describe('getAuthSecret', () => {
+  const originalPassword = process.env.PASSWORD;
+
+  beforeEach(() => {
+    clearServerAuthSecretCache();
+    mockedDb.getGlobalValue.mockReset();
+    mockedDb.setGlobalValue.mockReset();
+    mockedDb.setGlobalValue.mockResolvedValue(undefined);
+    delete process.env.PASSWORD;
+  });
+
+  afterAll(() => {
+    if (originalPassword === undefined) {
+      delete process.env.PASSWORD;
+    } else {
+      process.env.PASSWORD = originalPassword;
+    }
+  });
+
+  test('prefers PASSWORD and never touches storage', async () => {
+    process.env.PASSWORD = 'env-secret';
+
+    await expect(getAuthSecret()).resolves.toBe('env-secret');
+    expect(mockedDb.getGlobalValue).not.toHaveBeenCalled();
+    expect(mockedDb.setGlobalValue).not.toHaveBeenCalled();
+  });
+
+  test('uses the stored secret', async () => {
+    mockedDb.getGlobalValue.mockResolvedValue('stored-secret');
+
+    await expect(getAuthSecret()).resolves.toBe('stored-secret');
+    expect(mockedDb.setGlobalValue).not.toHaveBeenCalled();
+  });
+
+  test('generates and persists a missing secret', async () => {
+    mockedDb.getGlobalValue.mockResolvedValue(null);
+
+    const secret = await getAuthSecret();
+
+    expect(secret).toMatch(/^[0-9a-f-]{64,}$/i);
+    expect(mockedDb.setGlobalValue).toHaveBeenCalledWith(
+      AUTH_SECRET_KEY,
+      secret
+    );
+  });
+
+  test('does not cache a secret whose persistence failed', async () => {
+    mockedDb.getGlobalValue.mockResolvedValue(null);
+    mockedDb.setGlobalValue.mockRejectedValueOnce(new Error('d1 write failed'));
+
+    await expect(getAuthSecret()).rejects.toThrow('d1 write failed');
+
+    // 失败不缓存：下一次调用会重新读取、重新生成并再次写回。
+    await expect(getAuthSecret()).resolves.toMatch(/^[0-9a-f-]{64,}$/i);
+    expect(mockedDb.setGlobalValue).toHaveBeenCalledTimes(2);
+  });
 });

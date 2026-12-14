@@ -41,22 +41,38 @@ function kvSecretKey(): string {
 
 /**
  * 读取已持久化的 secret。`PASSWORD` 作为兼容覆盖优先返回。
- * 任何读取错误都返回 null（调用方按“没有 secret”处理）。
+ * 读取失败与“不存在”在这里都返回 null；需要区分二者的内部逻辑用
+ * `readAuthSecretResult`（否则一次瞬时读错误会被误判成“没配置”，进而轮换密钥）。
  */
 export async function readAuthSecret(
   env: AuthSecretEnv
 ): Promise<string | null> {
+  const result = await readAuthSecretResult(env);
+  return result.ok ? result.value : null;
+}
+
+type AuthSecretReadResult =
+  | { ok: true; value: string | null }
+  | { ok: false };
+
+/**
+ * 带状态的 secret 读取：`ok: false` 表示“读取出错”，
+ * `ok: true, value: null` 表示“确实不存在”。任何错误都不抛出。
+ */
+async function readAuthSecretResult(
+  env: AuthSecretEnv
+): Promise<AuthSecretReadResult> {
   if (env.PASSWORD) {
-    return env.PASSWORD;
+    return { ok: true, value: env.PASSWORD };
   }
 
   if (env.KV) {
     try {
       const value = await env.KV.get(kvSecretKey());
-      return value && value.length > 0 ? value : null;
+      return { ok: true, value: value && value.length > 0 ? value : null };
     } catch (error) {
       console.error('Failed to read auth secret from KV:', error);
-      return null;
+      return { ok: false };
     }
   }
 
@@ -68,14 +84,17 @@ export async function readAuthSecret(
         .bind(AUTH_SECRET_KEY)
         .first<{ value?: string | null }>();
       const value = row?.value;
-      return typeof value === 'string' && value.length > 0 ? value : null;
+      return {
+        ok: true,
+        value: typeof value === 'string' && value.length > 0 ? value : null,
+      };
     } catch (error) {
       console.error('Failed to read auth secret from D1:', error);
-      return null;
+      return { ok: false };
     }
   }
 
-  return null;
+  return { ok: true, value: null };
 }
 
 /**
@@ -182,6 +201,30 @@ export function decideAuthRedirect(input: {
   return input.pathname === target ? null : target;
 }
 
+/**
+ * 纯函数：middleware 应该用哪个 secret 验签。
+ *
+ * 内部请求头只有在 Cloudflare 构建里才可信 —— 那里 Worker 入口会先删掉客户端
+ * 传来的同名头再注入。Docker/自托管没有这个入口，若信任该头，客户端发一个
+ * `x-mtv-auth-secret: <自己的值>` 再用同一个值签 cookie 就能通过验签（完全绕过认证）。
+ * 所以非 Cloudflare 构建只认 `PASSWORD`，没配就返回空串（fail closed → /warning）。
+ */
+export function selectMiddlewareSecret(input: {
+  password?: string;
+  headerSecret?: string | null;
+  isCloudflareBuild: boolean;
+}): string {
+  if (input.password) {
+    return input.password;
+  }
+
+  if (input.isCloudflareBuild && input.headerSecret) {
+    return input.headerSecret;
+  }
+
+  return '';
+}
+
 // 只缓存非空结果：null 意味着“还没准备好”（空库待 setup / 读取失败），
 // 下一次请求必须重新判断，否则全新实例创建 owner 后永远进不去。
 let cachedSecret: string | null = null;
@@ -196,9 +239,11 @@ export function clearAuthSecretCache(): void {
  *
  * 1. 缓存非空 → 直接返回；
  * 2. 已持久化（或 PASSWORD 覆盖）→ 缓存并返回；
- * 3. 没有任何用户 → 返回 null，middleware 把用户送到 /setup；
- * 4. 用户数读取失败 → 记日志并返回 null；
- * 5. 已有用户但没有 secret（旧部署升级）→ 生成、持久化、缓存并返回。
+ * 3. 持久化值读取失败 → 记日志并返回 null，绝不能当“没配置”而生成新 secret
+ *    （会把线上正在用的 secret 轮换掉，所有 cookie 立即失效）；
+ * 4. 没有任何用户 → 返回 null，middleware 把用户送到 /setup；
+ * 5. 用户数读取失败 → 记日志并返回 null；
+ * 6. 已有用户但没有 secret（旧部署升级）→ 生成、持久化、缓存并返回。
  */
 export async function resolveInjectedSecret(
   env: AuthSecretEnv
@@ -207,9 +252,16 @@ export async function resolveInjectedSecret(
     return cachedSecret;
   }
 
-  const stored = await readAuthSecret(env);
-  if (stored) {
-    cachedSecret = stored;
+  const stored = await readAuthSecretResult(env);
+  if (!stored.ok) {
+    console.error(
+      'Unable to read the stored auth secret; skipping bootstrap so a transient error cannot rotate it.'
+    );
+    return null;
+  }
+
+  if (stored.value) {
+    cachedSecret = stored.value;
     return cachedSecret;
   }
 

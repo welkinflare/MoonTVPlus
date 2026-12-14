@@ -56,7 +56,12 @@ export async function getAuthSecret(): Promise<string> {
     try {
       await db.setGlobalValue(AUTH_SECRET_KEY, value);
     } catch (error) {
+      // 写失败就不缓存、并把错误抛给调用方：否则本 isolate 会用一个别处读不到、
+      // 也验不过的 secret 签 cookie，表现为“登录成功但立刻掉登录”。
       console.error('Failed to persist auth secret:', error);
+      throw error instanceof Error
+        ? error
+        : new Error('Failed to persist auth secret');
     }
   }
 

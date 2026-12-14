@@ -4,7 +4,11 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { isAccessTokenInvalidated } from '@/lib/access-token-invalidation';
 import { getAuthInfoFromCookie } from '@/lib/auth';
-import { AUTH_SECRET_HEADER, decideAuthRedirect } from '@/lib/auth-secret-core';
+import {
+  AUTH_SECRET_HEADER,
+  decideAuthRedirect,
+  selectMiddlewareSecret,
+} from '@/lib/auth-secret-core';
 import { TOKEN_CONFIG } from '@/lib/refresh-token';
 import { isTVModeEnabled, resolveLoginPath } from '@/lib/tv-mode';
 
@@ -28,15 +32,19 @@ export async function middleware(request: NextRequest) {
     return nextWithoutSecret(request);
   }
 
-  // 运行时签名密钥：Worker 入口会先删掉客户端伪造的同名头再注入，可安全使用；
-  // 但 Docker/自托管没有 Worker 入口来剥头，所以 PASSWORD 存在时必须优先用它，
-  // 否则客户端自带一个 x-mtv-auth-secret 就能用自己选的密钥伪造签名。
-  const secret =
-    process.env.PASSWORD || request.headers.get(AUTH_SECRET_HEADER) || '';
+  // 运行时签名密钥：内部头只在 Cloudflare 构建里可信（Worker 入口会先剥掉
+  // 客户端伪造的同名头再注入）；Docker/自托管只认 PASSWORD，否则客户端能自己
+  // 选一个 x-mtv-auth-secret 并用它签 cookie 完成伪造。
+  const isCloudflareBuild = process.env.BUILD_TARGET === 'cloudflare';
+  const secret = selectMiddlewareSecret({
+    password: process.env.PASSWORD,
+    headerSecret: request.headers.get(AUTH_SECRET_HEADER),
+    isCloudflareBuild,
+  });
 
   const redirectTo = decideAuthRedirect({
     hasSecret: secret.length > 0,
-    isCloudflareBuild: process.env.BUILD_TARGET === 'cloudflare',
+    isCloudflareBuild,
     pathname,
   });
   if (redirectTo) {
