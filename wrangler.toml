@@ -11,8 +11,10 @@ directory = ".open-next/assets"
 binding = "ASSETS"
 
 # D1 数据库绑定。
-# 故意不写 database_id：Workers Builds 首次部署时会按 database_name
-# 自动创建 D1 并绑定，资源 ID 留在 Cloudflare 侧，不回写仓库。
+# 不写 database_id：首次部署会优先使用平台/账号的自动创建能力，按 database_name
+# 创建 D1 并绑定，资源 ID 留在 Cloudflare 侧。若你的账号/环境不支持自动创建，
+# 部署会提示缺少 database_id —— 到 Dashboard 创建（或复用）该数据库后把 ID
+# 填到这里即可，ID 不需要回写仓库。
 [[d1_databases]]
 binding = "DB"
 database_name = "moontvplus"

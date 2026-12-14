@@ -11,8 +11,9 @@ directory = ".open-next/assets"
 binding = "ASSETS"
 
 # Workers KV 命名空间绑定。
-# 故意不写 id：Workers Builds / wrangler 首次部署时会按 binding 自动创建
-# KV namespace 并绑定，资源 ID 留在 Cloudflare 侧，不回写仓库。
+# 不写 id：首次部署会优先自动创建 KV namespace 并绑定，资源 ID 留在 Cloudflare
+# 侧。若你的账号/环境不支持自动创建，部署会提示缺少 id —— 到 Dashboard 创建
+# namespace 后把 id 填到这里即可。
 # 这份配置是 D1 版本（wrangler.toml）的 KV 变体，两者共用同一份构建产物，
 # 只是 NEXT_PUBLIC_STORAGE_TYPE 不同（见 pnpm build:cloudflare:kv）。
 [[kv_namespaces]]

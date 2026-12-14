@@ -102,9 +102,9 @@
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/mtvpls/MoonTVPlus)
 
-### Cloudflare Workers 部署（Workers Builds，零配置）
+### Cloudflare Workers 部署（Workers Builds）
 
-Cloudflare Workers 提供免费的边缘计算服务。本项目使用 Workers Builds 的「连接 GitHub 仓库」流程部署：D1 数据库由平台自动创建并绑定，表结构在 Worker 首个请求时自动初始化，管理员密码在首次访问的 `/setup` 页面设置，无需填写数据库 ID，也无需配置 API Token。
+Cloudflare Workers 提供免费的边缘计算服务。本项目使用 Workers Builds 的「连接 GitHub 仓库」流程部署：首次部署会尽量使用平台提供的资源自动创建（auto-provisioning）能力创建并绑定 D1；表结构在 Worker 首个请求时自动初始化，管理员密码在首次访问的 `/setup` 页面设置，不需要手动跑迁移，也不需要配置 API Token。并非所有账号与 wrangler 版本都支持自动创建资源——如果你的部署仍要求资源 ID，按下方步骤 2 的说明补上即可。
 
 默认使用 D1（推荐），另有 Workers KV 模式（见下方小节）。
 
@@ -113,7 +113,7 @@ Cloudflare Workers 提供免费的边缘计算服务。本项目使用 Workers B
 1. 一个 Cloudflare 账号
 2. Fork 本项目到你的 GitHub 账号
 
-无需提前创建 D1 数据库、KV namespace，也无需准备 Upstash Redis 或 Cloudflare API Token。
+推荐流程不要求提前创建 D1 数据库、KV namespace，也无需准备 Upstash Redis 或 Cloudflare API Token；如果平台没有自动创建资源，按步骤 2 补一个资源 ID 即可。
 
 #### 配置步骤
 
@@ -126,9 +126,10 @@ Cloudflare Workers 提供免费的边缘计算服务。本项目使用 Workers B
 - 部署命令：`pnpm deploy:cloudflare`
 - 构建/部署脚本依赖 `cross-env`、`wrangler`、`@opennextjs/cloudflare`，它们都在 `devDependencies` 中，请确保 CI 构建时安装 dev 依赖（例如不要使用 `--prod`/`--omit=dev` 安装）
 
-**2. 首次部署会自动创建 D1**
+**2. 首次部署：自动创建 D1，或按提示补资源 ID**
 
-- `wrangler.toml` 中故意省略了 `database_id`，只保留 `database_name = "moontvplus"`。首次部署时 Workers Builds 会按该名称自动创建 D1 数据库，并绑定为 `DB`；自动创建的资源 ID 留在 Cloudflare 侧，不回写仓库，也不需要手动填写。
+- `wrangler.toml` 只保留 `database_name = "moontvplus"`，没有写 `database_id`。首次部署会优先使用平台/账号提供的自动创建能力，按该名称创建 D1 数据库并绑定为 `DB`，资源 ID 留在 Cloudflare 侧，不回写仓库。
+- 自动创建依赖账号与 wrangler 版本，无法在这里保证对所有人成立：如果部署日志提示缺少 `database_id` 或要求先创建数据库，就在 Cloudflare Dashboard → Storage & Databases → D1 中创建（或复用）名为 `moontvplus` 的数据库，把它的 ID 填到 `wrangler.toml` 的 `database_id`。ID 属于你的账号，不需要提交回仓库。KV 模式同理，见下方 Workers KV 小节。
 - 表结构由 Worker 在首个请求时自动执行幂等迁移，不需要手动运行 `wrangler d1 migrations apply` 或初始化 SQL。
 - 部署完成后访问 `https://your-project-name.your-account.workers.dev`，也可以在 Cloudflare Dashboard 的 Workers & Pages 中查看部署的应用。
 
@@ -168,7 +169,7 @@ D1 与 KV 两次构建共用同一份 `.open-next` 输出目录，而 `NEXT_PUBL
 
 1. 在 Cloudflare Dashboard 再创建一个 Worker，同样 Connect to Git 选择本仓库。
 2. 构建命令改用 `pnpm build:cloudflare:kv`，部署命令改用 `pnpm deploy:cloudflare:kv`，根目录仍为 `/`。
-3. `wrangler.kv.toml` 中故意省略了 KV namespace 的 `id`，首次部署会自动创建 namespace 并绑定为 `KV`；同样不需要手动填写 ID，也不需要 `wrangler kv namespace create`。
+3. `wrangler.kv.toml` 只保留绑定名 `KV`，没有写 namespace 的 `id`：首次部署会优先自动创建 namespace 并绑定。若你的账号/环境没有自动创建，就在 Cloudflare Dashboard → Storage & Databases → Workers KV 创建 namespace，把它的 `id` 填到 `wrangler.kv.toml` 的 `[[kv_namespaces]]` 下；同样不需要运行 `wrangler kv namespace create`。
 
 首次访问同样会跳转 `/setup` 设置站长密码。
 
