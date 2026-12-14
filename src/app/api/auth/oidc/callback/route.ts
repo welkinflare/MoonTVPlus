@@ -1,6 +1,7 @@
 /* eslint-disable no-console,@typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from 'next/server';
 
+import { getAuthSecret } from '@/lib/auth-secret';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import { signOidcSession } from '@/lib/oidc-session';
@@ -76,7 +77,7 @@ async function generateAuthCookie(
 ): Promise<string> {
   const authData: any = { role };
 
-  if (username && process.env.PASSWORD) {
+  if (username) {
     authData.username = username;
     authData.timestamp = Date.now();
 
@@ -86,7 +87,7 @@ async function generateAuthCookie(
       role: authData.role,
       timestamp: authData.timestamp
     });
-    const signature = await generateSignature(dataToSign, process.env.PASSWORD);
+    const signature = await generateSignature(dataToSign, await getAuthSecret());
     authData.signature = signature;
 
     // 生成双 Token
@@ -260,7 +261,7 @@ export async function GET(request: NextRequest) {
     }
 
     // 需要注册,跳转到用户名输入页面
-    // 将OIDC信息用PASSWORD签名后存储到session cookie(与账号密码登录一致,防止cookie被伪造)
+    // 将OIDC信息用运行时 auth secret 签名后存储到session cookie(与账号密码登录一致,防止cookie被伪造)
     const oidcSession = await signOidcSession({
       sub: oidcSub,
       email: userInfo.email,

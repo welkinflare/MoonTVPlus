@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { getAuthSecret } from './auth-secret';
+
 export interface OidcSession {
   sub: string;
   email?: string;
@@ -27,7 +29,7 @@ function buildSignedPayload(session: {
   });
 }
 
-// 使用 PASSWORD 生成 HMAC-SHA256 签名(与账号密码登录一致)
+// 使用运行时 auth secret 生成 HMAC-SHA256 签名(与账号密码登录一致)
 async function generateSignature(data: string, secret: string): Promise<string> {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -45,7 +47,7 @@ async function generateSignature(data: string, secret: string): Promise<string> 
     .join('');
 }
 
-// 使用 PASSWORD 校验 HMAC-SHA256 签名(与账号密码登录一致)
+// 使用运行时 auth secret 校验 HMAC-SHA256 签名(与账号密码登录一致)
 async function verifySignature(
   data: string,
   secret: string,
@@ -76,14 +78,11 @@ async function verifySignature(
   }
 }
 
-// 生成带 PASSWORD 签名的 OIDC 会话 cookie 值
+// 生成带运行时 auth secret 签名的 OIDC 会话 cookie 值
 export async function signOidcSession(
   data: Omit<OidcSession, 'timestamp'>
 ): Promise<string> {
-  const secret = process.env.PASSWORD;
-  if (!secret) {
-    throw new Error('PASSWORD is not configured');
-  }
+  const secret = await getAuthSecret();
 
   const session: OidcSession = { ...data, timestamp: Date.now() };
   const signature = await generateSignature(buildSignedPayload(session), secret);
@@ -95,8 +94,12 @@ export async function signOidcSession(
 export async function verifyOidcSession(
   cookieValue?: string | null
 ): Promise<OidcSession | null> {
-  const secret = process.env.PASSWORD;
-  if (!cookieValue || !secret) {
+  if (!cookieValue) {
+    return null;
+  }
+
+  const secret = await getAuthSecret();
+  if (!secret) {
     return null;
   }
 

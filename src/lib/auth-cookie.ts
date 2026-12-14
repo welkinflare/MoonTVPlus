@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
+import { getAuthSecret } from './auth-secret';
 import {
   generateRefreshToken,
   generateTokenId,
@@ -72,7 +73,7 @@ export async function generateAuthCookieValue(input: {
     authData.password = input.password;
   }
 
-  if (input.username && process.env.PASSWORD) {
+  if (input.username) {
     authData.username = input.username;
     authData.timestamp = now;
 
@@ -101,7 +102,7 @@ export async function generateAuthCookieValue(input: {
     });
     authData.signature = await generateAuthSignature(
       dataToSign,
-      process.env.PASSWORD
+      await getAuthSecret()
     );
   }
 

@@ -4,8 +4,17 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import { isAccessTokenInvalidated } from '@/lib/access-token-invalidation';
 import { getAuthInfoFromCookie } from '@/lib/auth';
+import { AUTH_SECRET_HEADER, decideAuthRedirect } from '@/lib/auth-secret-core';
 import { TOKEN_CONFIG } from '@/lib/refresh-token';
 import { isTVModeEnabled, resolveLoginPath } from '@/lib/tv-mode';
+
+// 转发给页面/路由的响应：复制 headers 并删掉 Worker 注入的内部密钥头，
+// 保证业务代码与客户端都看不到 secret。
+function nextWithoutSecret(request: NextRequest): NextResponse {
+  const headers = new Headers(request.headers);
+  headers.delete(AUTH_SECRET_HEADER);
+  return NextResponse.next({ request: { headers } });
+}
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -16,16 +25,27 @@ export async function middleware(request: NextRequest) {
 
   // 跳过不需要认证的路径
   if (shouldSkipAuth(pathname)) {
-    return NextResponse.next();
+    return nextWithoutSecret(request);
+  }
+
+  // 运行时签名密钥：Worker 入口会先删掉客户端伪造的同名头再注入，可安全使用；
+  // 但 Docker/自托管没有 Worker 入口来剥头，所以 PASSWORD 存在时必须优先用它，
+  // 否则客户端自带一个 x-mtv-auth-secret 就能用自己选的密钥伪造签名。
+  const secret =
+    process.env.PASSWORD || request.headers.get(AUTH_SECRET_HEADER) || '';
+
+  const redirectTo = decideAuthRedirect({
+    hasSecret: secret.length > 0,
+    isCloudflareBuild: process.env.BUILD_TARGET === 'cloudflare',
+    pathname,
+  });
+  if (redirectTo) {
+    return pathname === redirectTo
+      ? nextWithoutSecret(request)
+      : NextResponse.redirect(new URL(redirectTo, request.url));
   }
 
   const storageType = process.env.NEXT_PUBLIC_STORAGE_TYPE || 'localstorage';
-
-  if (!process.env.PASSWORD) {
-    // 如果未配置密码，重定向到警告页面
-    const warningUrl = new URL('/warning', request.url);
-    return warningUrl.pathname === pathname ? NextResponse.next() : NextResponse.redirect(warningUrl);
-  }
 
   // 从cookie获取认证信息
   const authInfo = getAuthInfoFromCookie(request);
@@ -39,7 +59,7 @@ export async function middleware(request: NextRequest) {
     if (!authInfo.password || authInfo.password !== process.env.PASSWORD) {
       return handleAuthFailure(request, pathname);
     }
-    return NextResponse.next();
+    return nextWithoutSecret(request);
   }
 
   // 其他模式：验证签名和时间戳，支持自动续期
@@ -83,7 +103,7 @@ export async function middleware(request: NextRequest) {
     authInfo.role,
     authInfo.timestamp,
     authInfo.signature,
-    process.env.PASSWORD || ''
+    secret
   );
 
   if (!isValidSignature) {
@@ -97,7 +117,7 @@ export async function middleware(request: NextRequest) {
 
   // 签名验证通过
   // 注意：Token 续期由前端负责，Middleware 不再自动刷新
-  return NextResponse.next();
+  return nextWithoutSecret(request);
 }
 
 // 验证签名
@@ -187,6 +207,6 @@ function isTVModePath(pathname: string): boolean {
 // 配置middleware匹配规则
 export const config = {
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|login|register|oidc-register|qr-login|warning|tv/login|api/login|api/register|api/logout|api/auth/oidc|api/auth/qr|api/auth/refresh|api/telegram/login|api/telegram/config|api/telegram/webhook|api/cron/|api/server-config|api/proxy-m3u8|api/cms-proxy|api/tvbox/subscribe|api/theme/css|api/openlist/cms-proxy|api/openlist/play|api/openlist/proxy|api/emby/cms-proxy|api/emby/play|api/emby/subtitle|api/emby/sources|tvbox/).*)',
+    '/((?!_next/static|_next/image|favicon.ico|login|register|setup|api/setup|oidc-register|qr-login|warning|tv/login|api/login|api/register|api/logout|api/auth/oidc|api/auth/qr|api/auth/refresh|api/telegram/login|api/telegram/config|api/telegram/webhook|api/cron/|api/server-config|api/proxy-m3u8|api/cms-proxy|api/tvbox/subscribe|api/theme/css|api/openlist/cms-proxy|api/openlist/play|api/openlist/proxy|api/emby/cms-proxy|api/emby/play|api/emby/subtitle|api/emby/sources|tvbox/).*)',
   ],
 };

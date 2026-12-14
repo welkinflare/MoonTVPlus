@@ -9,7 +9,12 @@
 
 // @ts-ignore 构建期由 opennextjs-cloudflare 生成
 import openNextWorker from './.open-next/worker.js';
+import {
+  AUTH_SECRET_HEADER,
+  resolveInjectedSecret,
+} from './src/lib/auth-secret-core';
 import type { D1DatabaseLike } from './src/lib/d1-migrations';
+import type { KVNamespaceLike } from './src/lib/kv-types';
 import { createSchemaEnsurer } from './src/lib/worker-schema';
 import type { DurableObjectNamespace, ExecutionContext } from './src/worker/cf-runtime';
 
@@ -26,6 +31,10 @@ interface Env {
   CRON_PASSWORD?: string;
   /** D1 绑定。KV 模式或 Docker 部署可能没有，此时不做运行时迁移。 */
   DB?: D1DatabaseLike;
+  /** Cloudflare Workers KV 绑定（KV 模式）。 */
+  KV?: KVNamespaceLike;
+  /** 兼容旧部署：设置后直接用它当签名密钥，不再自动生成。 */
+  PASSWORD?: string;
   [key: string]: unknown;
 }
 
@@ -55,7 +64,16 @@ export default {
     // 其余请求都会碰数据库，先确保表结构就绪（全新 D1 的首次请求不能 500）。
     await ensureSchema(env);
 
-    return openNextWorker.fetch(request, env, ctx);
+    // 建表之后再解析运行时签名密钥：它要读 global_config / KV，也依赖 users 表。
+    // 注入成功就把密钥放进内部请求头交给 middleware；先删掉客户端可能伪造的同名头。
+    const headers = new Headers(request.headers);
+    headers.delete(AUTH_SECRET_HEADER);
+    const secret = await resolveInjectedSecret(env);
+    if (secret) {
+      headers.set(AUTH_SECRET_HEADER, secret);
+    }
+
+    return openNextWorker.fetch(new Request(request, { headers }), env, ctx);
   },
 
   // 定时任务：直接内部打一次 /api/cron/<password>。

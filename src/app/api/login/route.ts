@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 import { parseAuthInfo } from '@/lib/auth';
+import { getAuthSecret } from '@/lib/auth-secret';
 import { getConfig } from '@/lib/config';
 import { db } from '@/lib/db';
 import {
@@ -86,7 +87,7 @@ async function generateAuthCookie(
     authData.password = password;
   }
 
-  if (username && process.env.PASSWORD) {
+  if (username) {
     authData.username = username;
     authData.timestamp = now; // Access Token 时间戳
 
@@ -120,7 +121,7 @@ async function generateAuthCookie(
       role: authData.role,
       timestamp: authData.timestamp
     });
-    const signature = await generateSignature(dataToSign, process.env.PASSWORD);
+    const signature = await generateSignature(dataToSign, await getAuthSecret());
     authData.signature = signature;
   }
 
@@ -326,7 +327,7 @@ export async function POST(req: NextRequest) {
       });
 
       return response;
-    } else if (username === process.env.USERNAME) {
+    } else if (process.env.PASSWORD && username === process.env.USERNAME) {
       recordLoginFailure(clientIp);
       return NextResponse.json({ error: '用户名或密码错误' }, { status: 401 });
     }

@@ -1,5 +1,6 @@
 /* eslint-disable no-console */
 
+import { getAuthSecret } from './auth-secret';
 import { TOKEN_CONFIG, verifyRefreshToken } from './refresh-token';
 
 // 生成签名
@@ -53,7 +54,7 @@ export async function refreshAccessToken(
 
   const signature = await generateSignatureForMiddleware(
     dataToSign,
-    process.env.PASSWORD || ''
+    await getAuthSecret()
   );
 
   const authData = {
