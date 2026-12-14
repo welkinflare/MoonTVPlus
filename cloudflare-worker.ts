@@ -9,6 +9,7 @@
 
 // @ts-ignore 构建期由 opennextjs-cloudflare 生成
 import openNextWorker from './.open-next/worker.js';
+import { shouldInjectAuthSecret } from './src/lib/auth-header-paths';
 import {
   AUTH_SECRET_HEADER,
   resolveInjectedSecret,
@@ -66,10 +67,11 @@ export default {
 
     // 建表之后再解析运行时签名密钥：它要读 global_config / KV，也依赖 users 表。
     // 注入成功就把密钥放进内部请求头交给 middleware；先删掉客户端可能伪造的同名头。
+    // 只注入 middleware 真正覆盖的路径：matcher 排除的路由不验签，注入等于把密钥交出去。
     const headers = new Headers(request.headers);
     headers.delete(AUTH_SECRET_HEADER);
     const secret = await resolveInjectedSecret(env);
-    if (secret) {
+    if (secret && shouldInjectAuthSecret(url.pathname)) {
       headers.set(AUTH_SECRET_HEADER, secret);
     }
 

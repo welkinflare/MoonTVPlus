@@ -213,6 +213,10 @@ function isTVModePath(pathname: string): boolean {
 }
 
 // 配置middleware匹配规则
+//
+// ⚠️ 这个 matcher 的排除列表必须与 `src/lib/auth-header-paths.ts` 保持同步：
+// Worker 入口只给 matcher 覆盖的路径注入内部签名密钥头（`x-mtv-auth-secret`），
+// 这里排除掉的路径不跑 middleware，也就不该拿到密钥。改一边必须改另一边。
 export const config = {
   matcher: [
     '/((?!_next/static|_next/image|favicon.ico|login|register|setup|api/setup|oidc-register|qr-login|warning|tv/login|api/login|api/register|api/logout|api/auth/oidc|api/auth/qr|api/auth/refresh|api/telegram/login|api/telegram/config|api/telegram/webhook|api/cron/|api/server-config|api/proxy-m3u8|api/cms-proxy|api/tvbox/subscribe|api/theme/css|api/openlist/cms-proxy|api/openlist/play|api/openlist/proxy|api/emby/cms-proxy|api/emby/play|api/emby/subtitle|api/emby/sources|tvbox/).*)',
