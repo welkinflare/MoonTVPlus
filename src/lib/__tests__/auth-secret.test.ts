@@ -382,16 +382,29 @@ describe('getAuthSecret', () => {
     expect(mockedDb.setGlobalValue).not.toHaveBeenCalled();
   });
 
-  test('generates and persists a missing secret', async () => {
+  test('generates and persists a missing secret after two empty reads', async () => {
     mockedDb.getGlobalValue.mockResolvedValue(null);
 
     const secret = await getAuthSecret();
 
     expect(secret).toMatch(/^[0-9a-f-]{64,}$/i);
+    expect(mockedDb.getGlobalValue).toHaveBeenCalledTimes(2);
+    expect(mockedDb.setGlobalValue).toHaveBeenCalledTimes(1);
     expect(mockedDb.setGlobalValue).toHaveBeenCalledWith(
       AUTH_SECRET_KEY,
       secret
     );
+  });
+
+  test('reuses a secret found by the retry instead of rotating it', async () => {
+    // D1Storage.getGlobalValue 把读错误吞成 null，第一次 miss 可能只是瞬时错误。
+    mockedDb.getGlobalValue
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue('stored-secret');
+
+    await expect(getAuthSecret()).resolves.toBe('stored-secret');
+    expect(mockedDb.getGlobalValue).toHaveBeenCalledTimes(2);
+    expect(mockedDb.setGlobalValue).not.toHaveBeenCalled();
   });
 
   test('does not cache a secret whose persistence failed', async () => {
