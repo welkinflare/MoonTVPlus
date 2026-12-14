@@ -16,7 +16,6 @@
 
 </div>
 
-
 ---
 
 ## 🎉 相对原版新增内容
@@ -35,7 +34,7 @@
 - 🤖 **AI 问片**：全站 AI 影视助手，聊着天就能让它帮你找片、查片信息，也有 AI 生成的影片评论可看。
 - 🔔 **消息通知**：站内通知中心统一查看各类消息，追番更新、求片处理结果等还可通过邮件或浏览器推送提醒。
 - 🎭 **观影室**：支持多人同步观影、进度同步、屏幕共享、实时聊天、语音通话等功能。
-- 📥 **M3U8完整下载**：支持浏览器内合并 m3u8 片段下载，也支持下载到本地文件夹并无感播放本地视频。
+- 📥 **M3U8 完整下载**：支持浏览器内合并 m3u8 片段下载，也支持下载到本地文件夹并无感播放本地视频。
 - 💾 **服务器离线下载**：支持在服务器端下载视频文件，支持断点续传，提前下载到家秒加载 。
 - 📚 **私人影库**：接入 OpenList、Emby 或小雅，可打造专属私人影库，亦可观看网盘资源。
 
@@ -58,8 +57,7 @@
   <img src="public/screenshot3.png" alt="项目截图" style="max-width:600px">
 </details>
 
-
-### 请不要在 B站、小红书、微信公众号、抖音、今日头条或其他中国大陆社交平台发布视频或文章宣传本项目，不授权任何“科技周刊/月刊”类项目或站点收录本项目。
+### 请不要在 B 站、小红书、微信公众号、抖音、今日头条或其他中国大陆社交平台发布视频或文章宣传本项目，不授权任何“科技周刊/月刊”类项目或站点收录本项目。
 
 ## 🗺 目录
 
@@ -77,18 +75,16 @@
 - [License](#license)
 - [致谢](#致谢)
 
-
-
 ## 技术栈
 
-| 分类      | 主要依赖                                                     |
-| --------- | ------------------------------------------------------------ |
-| 前端框架  | [Next.js 14](https://nextjs.org/) · App Router               |
-| UI & 样式 | [Tailwind&nbsp;CSS 3](https://tailwindcss.com/)              |
-| 语言      | TypeScript 4                                                 |
+| 分类      | 主要依赖                                                                                              |
+| --------- | ----------------------------------------------------------------------------------------------------- |
+| 前端框架  | [Next.js 14](https://nextjs.org/) · App Router                                                        |
+| UI & 样式 | [Tailwind&nbsp;CSS 3](https://tailwindcss.com/)                                                       |
+| 语言      | TypeScript 4                                                                                          |
 | 播放器    | [ArtPlayer](https://github.com/zhw2590582/ArtPlayer) · [HLS.js](https://github.com/video-dev/hls.js/) |
-| 代码质量  | ESLint · Prettier · Jest                                     |
-| 部署      | Docker · Vercel · Netlify · Cloudflare Workers · EdgeOne Pages |
+| 代码质量  | ESLint · Prettier · Jest                                                                              |
+| 部署      | Docker · Vercel · Netlify · Cloudflare Workers · EdgeOne Pages                                        |
 
 ## 部署
 
@@ -106,76 +102,48 @@
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/mtvpls/MoonTVPlus)
 
+### Cloudflare Workers 部署（Workers Builds，零配置）
 
+Cloudflare Workers 提供免费的边缘计算服务。本项目使用 Workers Builds 的「连接 GitHub 仓库」流程部署：D1 数据库由平台自动创建并绑定，表结构在 Worker 首个请求时自动初始化，管理员密码在首次访问的 `/setup` 页面设置，无需填写数据库 ID，也无需配置 API Token。
 
-### Cloudflare Workers 部署（通过 GitHub Actions）
-
-Cloudflare Workers 提供免费的边缘计算服务，通过 GitHub Actions 可以实现自动化部署。
+默认使用 D1（推荐），另有 Workers KV 模式（见下方小节）。
 
 #### 前置要求
 
 1. 一个 Cloudflare 账号
 2. Fork 本项目到你的 GitHub 账号
-3. 准备一个 Upstash Redis 实例（推荐）
+
+无需提前创建 D1 数据库、KV namespace，也无需准备 Upstash Redis 或 Cloudflare API Token。
 
 #### 配置步骤
 
-**1. 获取 Cloudflare API Token 和 Account ID**
+**1. 连接 GitHub 仓库**
 
-- 访问 [Cloudflare Dashboard](https://dash.cloudflare.com/)
-- 点击右上角头像 > My Profile > API Tokens
-- 点击 "Create Token"，选择 "Edit Cloudflare Workers" 模板
-- 或使用自定义 Token，需要以下权限：
-  - Account - Cloudflare Workers Scripts - Edit
-  - Account - D1 - Edit（仅在使用 D1 数据库时需要）
-- 创建后复制生成的 API Token
-- 在 Dashboard 首页右侧可以看到你的 Account ID
+- Cloudflare Dashboard → Workers & Pages → Create → Workers → Connect to Git
+- 选择你 Fork 的仓库与 `main` 分支
+- 根目录：`/`
+- 构建命令：`pnpm build:cloudflare`
+- 部署命令：`pnpm deploy:cloudflare`
+- 构建/部署脚本依赖 `cross-env`、`wrangler`、`@opennextjs/cloudflare`，它们都在 `devDependencies` 中，请确保 CI 构建时安装 dev 依赖（例如不要使用 `--prod`/`--omit=dev` 安装）
 
-**2. 配置 GitHub Secrets**
+**2. 首次部署会自动创建 D1**
 
-进入你 Fork 的仓库，点击 Settings > Secrets and variables > Actions > New repository secret，添加以下必需的 Secrets：
+- `wrangler.toml` 中故意省略了 `database_id`，只保留 `database_name = "moontvplus"`。首次部署时 Workers Builds 会按该名称自动创建 D1 数据库，并绑定为 `DB`；自动创建的资源 ID 留在 Cloudflare 侧，不回写仓库，也不需要手动填写。
+- 表结构由 Worker 在首个请求时自动执行幂等迁移，不需要手动运行 `wrangler d1 migrations apply` 或初始化 SQL。
+- 部署完成后访问 `https://your-project-name.your-account.workers.dev`，也可以在 Cloudflare Dashboard 的 Workers & Pages 中查看部署的应用。
 
-**必需配置：**
+**3. 完成首次初始化（`/setup`）**
 
-| Secret 名称                | 说明                  | 示例值                   |
-| -------------------------- | --------------------- | ------------------------ |
-| `CLOUDFLARE_API_TOKEN`     | Cloudflare API Token  | `your_api_token_here`    |
-| `CLOUDFLARE_ACCOUNT_ID`    | Cloudflare Account ID | `abc123def456`           |
-| `USERNAME`                 | 站长账号              | `admin`                  |
-| `PASSWORD`                 | 站长密码              | `your_secure_password`   |
-| `NEXT_PUBLIC_STORAGE_TYPE` | 存储类型              | `upstash`                |
-| `UPSTASH_URL`              | Upstash Redis URL     | `https://xxx.upstash.io` |
-| `UPSTASH_TOKEN`            | Upstash Redis Token   | `your_upstash_token`     |
+- 打开 Worker 域名后会自动跳转到 `/setup`，在那里设置站长密码（至少 8 位，且不能与用户名相同）。
+- 用户名默认是 `admin`，由 `wrangler.toml` 中 `[vars]` 的 `USERNAME` 决定；想换名字请在首次部署前修改它，`/setup` 只负责设置密码。
+- **部署后请立即完成 `/setup`**：初始化完成之前，第一个打开站点的人会被认定为 owner。初始化只能成功一次，完成后再访问 `/setup` 会跳转到 `/login`。
 
-**3. 触发部署**
+**4. 运行变量（可选）**
 
-配置完成后，有两种方式触发部署：
-
-**方式一：手动触发**
-
-- 进入仓库的 Actions 页面
-- 选择 "Deploy to Cloudflare" workflow
-- 点击 "Run workflow" 按钮
-- 选择分支（通常是 main 或 dev）
-- 点击 "Run workflow" 开始部署
-
-**方式二：自动触发（可选）**
-
-如果想要在推送代码时自动部署，可以修改 `.github/workflows/cloudflare-deploy.yml` 文件：
-
-```yaml
-on:
-  push:
-    branches:
-      - main  # 或你的主分支名称
-  workflow_dispatch:
-```
-
-**4. 查看部署状态**
-
-- 在 Actions 页面可以看到部署进度
-- 部署成功后，访问 `https://your-project-name.your-account.workers.dev`
-- 也可以在 Cloudflare Dashboard 的 Workers & Pages 中查看部署的应用
+- 需要覆盖默认值时，在 Cloudflare Dashboard 的 Worker → Settings → Variables and Secrets 中添加变量，例如 `TMDB_API_KEY`、`CRON_PASSWORD`、`SITE_BASE` 等。
+- 不再需要 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`UPSTASH_URL`、`UPSTASH_TOKEN`。
+- 也不再需要 `PASSWORD`：不设置时走 `/setup` 创建站长密码，登录签名密钥会在首次访问时自动生成并保存到存储中。
+- `PASSWORD` 仍可作为兼容开关：显式设置后会跳过 `/setup`，直接使用环境变量中的密码登录（适合从旧部署升级、希望保留原密码的场景）。已有 `PASSWORD` 时 `/setup` 会返回 409。
 
 **5. 绑定自定义域名（可选）**
 
@@ -183,32 +151,34 @@ on:
 - 点击 Settings > Triggers > Custom Domains
 - 添加你的自定义域名
 
-**6. 使用 D1 数据库（可选）**
+**6. 构建与部署命令必须成对使用**
 
-如果想使用 Cloudflare D1 数据库代替 Upstash Redis，需要进行以下配置：
+D1 与 KV 两次构建共用同一份 `.open-next` 输出目录，而 `NEXT_PUBLIC_STORAGE_TYPE` 是在构建期编译进产物的常量。因此每次部署前必须运行与部署命令匹配的构建：
 
-1. 在 Cloudflare Dashboard 中创建一个 D1 数据库
-2. 复制数据库 ID
-3. 在 GitHub Secrets 中配置：
-   - 将 `NEXT_PUBLIC_STORAGE_TYPE` 设置为 `d1`
-   - 添加 `D1_DATABASE_ID` 并填入你的数据库 ID
-   - 无需配置 `UPSTASH_URL` 和 `UPSTASH_TOKEN`
+| 部署命令                    | 必须先运行的构建                                            |
+| --------------------------- | ----------------------------------------------------------- |
+| `pnpm deploy:cloudflare`    | `pnpm build:cloudflare`（`NEXT_PUBLIC_STORAGE_TYPE=d1`）    |
+| `pnpm deploy:cloudflare:kv` | `pnpm build:cloudflare:kv`（`NEXT_PUBLIC_STORAGE_TYPE=kv`） |
 
-**7. 自定义 Wrangler 变量（可选）**
+顺序反了可能把按 D1 编译的产物部署到 KV Worker（或反之），运行时会找不到对应的绑定。
 
-可通过 `VARS`（Repository secret 或 variable）把自定义变量写入 `wrangler.toml` 的 `[vars]`，每行一个 `KEY=VALUE`：
+#### 使用 Workers KV（可选，Cloudflare 专属）
 
-```
-ENABLE_TVBOX_SUBSCRIBE=true
-FOO=bar
-```
+不想用 D1 时，可以让第二个 Worker 使用 Workers KV：
 
-部署后会追加到 `[vars]`：
+1. 在 Cloudflare Dashboard 再创建一个 Worker，同样 Connect to Git 选择本仓库。
+2. 构建命令改用 `pnpm build:cloudflare:kv`，部署命令改用 `pnpm deploy:cloudflare:kv`，根目录仍为 `/`。
+3. `wrangler.kv.toml` 中故意省略了 KV namespace 的 `id`，首次部署会自动创建 namespace 并绑定为 `KV`；同样不需要手动填写 ID，也不需要 `wrangler kv namespace create`。
 
-```toml
-ENABLE_TVBOX_SUBSCRIBE = "true"
-FOO = "bar"
-```
+首次访问同样会跳转 `/setup` 设置站长密码。
+
+KV 的已知限制：
+
+- **最终一致**：Workers KV 不保证 read-after-write，负向查询（不存在的结果）也会被缓存，写入后立刻读取可能拿到旧数据。
+- **写入频率**：同一个 key 每秒最多写入 1 次，高频更新同一 key（例如播放记录、排序列表）容易触发限流。
+- **单次读取上限**：hash 按 field 分页读取，单次调用实际能取到的字段数有上限（约 900 个 field/次），超大的 hash 需要分页读取。
+- **损坏数据会显式报错**：KV 中的值不是数组或已损坏时，读取会直接失败并报错，而不是静默替换成空数据。
+- **生产环境推荐 D1**：D1 提供事务与一致性，是推荐的默认后端；KV 更适合读多写少的轻量实例。
 
 ---
 
@@ -235,28 +205,28 @@ EdgeOne Pages/Makers 支持通过 API Token 在 GitHub Actions 中自动构建�
 
 进入你 Fork 的仓库，点击 Settings > Secrets and variables > Actions > New repository secret，添加以下必需的 Secrets：
 
-| Secret 名称                | 说明                | 示例值                   |
-| -------------------------- | ------------------- | ------------------------ |
-| `EDGEONE_API_TOKEN`        | EdgeOne API Token   | `your_edgeone_token`     |
-| `USERNAME`                 | 站长账号            | `admin`                  |
-| `PASSWORD`                 | 站长密码            | `your_secure_password`   |
-| `NEXT_PUBLIC_STORAGE_TYPE` | 存储类型            | `turso` 或 `upstash`     |
+| Secret 名称                | 说明              | 示例值                 |
+| -------------------------- | ----------------- | ---------------------- |
+| `EDGEONE_API_TOKEN`        | EdgeOne API Token | `your_edgeone_token`   |
+| `USERNAME`                 | 站长账号          | `admin`                |
+| `PASSWORD`                 | 站长密码          | `your_secure_password` |
+| `NEXT_PUBLIC_STORAGE_TYPE` | 存储类型          | `turso` 或 `upstash`   |
 
 **使用 Turso（推荐）：**
 
 在 [Turso](https://turso.tech/) 注册账号并创建数据库，然后运行 `pnpm init:turso` 初始化表结构（需设置 TURSO_URL 和 TURSO_TOKEN 环境变量）。
 
-| Secret 名称                | 说明                | 示例值                            |
-| -------------------------- | ------------------- | --------------------------------- |
-| `TURSO_URL`                | Turso 数据库 URL    | `libsql://your-db.turso.io`       |
-| `TURSO_TOKEN`              | Turso 访问令牌      | `your_turso_token`                |
+| Secret 名称   | 说明             | 示例值                      |
+| ------------- | ---------------- | --------------------------- |
+| `TURSO_URL`   | Turso 数据库 URL | `libsql://your-db.turso.io` |
+| `TURSO_TOKEN` | Turso 访问令牌   | `your_turso_token`          |
 
 **使用 Upstash Redis：**
 
-| Secret 名称                | 说明                | 示例值                   |
-| -------------------------- | ------------------- | ------------------------ |
-| `UPSTASH_URL`              | Upstash Redis URL   | `https://xxx.upstash.io` |
-| `UPSTASH_TOKEN`            | Upstash Redis Token | `your_upstash_token`     |
+| Secret 名称     | 说明                | 示例值                   |
+| --------------- | ------------------- | ------------------------ |
+| `UPSTASH_URL`   | Upstash Redis URL   | `https://xxx.upstash.io` |
+| `UPSTASH_TOKEN` | Upstash Redis Token | `your_upstash_token`     |
 
 其他可选环境变量可按需继续添加到 GitHub Secrets，工作流会自动同步已配置且非空的变量到 EdgeOne 项目环境变量中。
 
@@ -268,7 +238,6 @@ EdgeOne Pages/Makers 支持通过 API Token 在 GitHub Actions 中自动构建�
 - `project_name` 默认为 `moontvplus`
 - `area` 默认为 `overseas`，即全球可用区（不含中国大陆）；如需全球可用区可选择 `global`
 - `sync_environment` 默认开启，会在部署后同步环境变量并再次部署以确保新建项目也能读取环境变量
-
 
 ---
 
@@ -307,7 +276,8 @@ networks:
 volumes:
   kvrocks-data:
 ```
-（若指定kvrocks-data目录，需要将所挂载的数据目录权限调整为777否则会导致创建数据库失败）
+
+（若指定 kvrocks-data 目录，需要将所挂载的数据目录权限调整为 777 否则会导致创建数据库失败）
 
 ### SQLite 存储
 
@@ -327,7 +297,6 @@ services:
     volumes:
       - ./data:/app/.data
 ```
-
 
 ### Redis 存储（有一定的丢数据风险）
 
@@ -421,7 +390,8 @@ networks:
 volumes:
   kvrocks-data:
 ```
-（若指定kvrocks-data目录，需要将所挂载的数据目录权限调整为777否则会导致创建数据库失败）
+
+（若指定 kvrocks-data 目录，需要将所挂载的数据目录权限调整为 777 否则会导致创建数据库失败）
 
 > **指定运行 UID/GID**：容器默认以 `1001:1001`（`nextjs` 用户）运行。可通过 `PUID` / `PGID` 环境变量指定容器进程运行时使用的用户/组 ID。挂载宿主机目录时建议将其设为宿主机目录的属主 UID/GID，容器启动时会自动调整进程属主并修正 `/data`、`/app/.data` 等数据目录的属主，避免权限问题。
 
@@ -480,75 +450,74 @@ dockge/komodo 等 docker compose UI 也有自动更新功能
 
 ## 环境变量
 
-| 变量                                     | 说明                                                         | 可选值                      | 默认值                                                       |
-| ---------------------------------------- | ------------------------------------------------------------ | --------------------------- | ------------------------------------------------------------ |
-| USERNAME                                 | 站长账号                                                     | 任意字符串                  | 无默认，必填字段                                             |
-| PASSWORD                                 | 站长密码                                                     | 任意字符串                  | 无默认，必填字段                                             |
-| CRON_PASSWORD                            | 定时任务 API 访问密码（用于保护 /api/cron 端点）             | 任意字符串                  | mtvpls                                                       |
-| CRON_WAIT_FOR_COMPLETION                 | 定时任务接口是否等待任务完全结束后再返回响应（true 时返回 200，false 时立即返回 202）。部署在 serverless 平台（如 Vercel）时建议设置为 true，否则响应返回后异步执行可能会被平台杀后台导致任务中断 | true/false                  | false                                                        |
-| CRON_USER_BATCH_SIZE                     | 定时任务用户批处理大小（控制并发处理的用户数量，影响播放记录和收藏更新任务的并发性能） | 正整数                      | 3                                                            |
-| SITE_BASE                                | 站点 url                                                     | 形如 https://example.com    | 空                                                           |
-| NEXT_PUBLIC_SITE_NAME                    | 站点名称                                                     | 任意字符串                  | MoonTV                                                       |
-| ANNOUNCEMENT                             | 站点公告                                                     | 任意字符串                  | 本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。 |
-| ANNOUNCEMENT_DISPLAY_MODE                | 公告显示模式                                                 | once、every                 | once                                                        |
-| NEXT_PUBLIC_STORAGE_TYPE                 | 播放记录/收藏的存储方式                                      | redis、kvrocks、upstash、d1、turso、postgres | 无默认，必填字段                                             |
-| KVROCKS_URL                              | kvrocks 连接 url                                             | 连接 url                    | 空                                                           |
-| REDIS_URL                                | redis 连接 url                                               | 连接 url                    | 空                                                           |
-| UPSTASH_URL                              | upstash redis 连接 url                                       | 连接 url                    | 空                                                           |
-| UPSTASH_TOKEN                            | upstash redis 连接 token                                     | 连接 token                  | 空                                                           |
-| TURSO_URL                                | Turso (libSQL) 数据库连接 url                                | libsql://xxx.turso.io       | 空                                                           |
-| TURSO_TOKEN                              | Turso (libSQL) 数据库访问令牌                                | 访问令牌                    | 空                                                           |
-| NEXT_PUBLIC_SEARCH_MAX_PAGE              | 搜索接口可拉取的最大页数                                     | 1-50                        | 5                                                            |
-| NEXT_PUBLIC_DOUBAN_PROXY_TYPE            | 豆瓣数据源请求方式                                           | 见下方                      | direct                                                       |
-| NEXT_PUBLIC_DOUBAN_PROXY                 | 自定义豆瓣数据代理 URL                                       | url prefix                  | (空)                                                         |
-| NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE      | 豆瓣图片代理类型                                             | 见下方                      | direct                                                       |
-| NEXT_PUBLIC_DOUBAN_IMAGE_PROXY           | 自定义豆瓣图片代理 URL                                       | url prefix                  | (空)                                                         |
-| NEXT_PUBLIC_DISABLE_YELLOW_FILTER        | 关闭色情内容过滤                                             | true/false                  | false                                                        |
-| NEXT_PUBLIC_FLUID_SEARCH                 | 是否开启搜索接口流式输出                                     | true/ false                 | true                                                         |
-| NEXT_PUBLIC_PROXY_M3U8_TOKEN             | M3U8 代理 API 鉴权 Token（外部播放器跳转时的鉴权token，不填为无鉴权） | 任意字符串                  | (空)                                                         |
-| NEXT_PUBLIC_DANMAKU_CACHE_EXPIRE_MINUTES | 弹幕缓存失效时间（分钟数，设为 0 时不缓存）                  | 0 或正整数                  | 4320（3天）                                                  |
-| ENABLE_TV_MODE                           | 是否启用 TV 模式；设为 false 后 /tv 不可访问，且不启动电视遥控 Socket.IO 监听 | true/false                  | true                                                         |
-| ENABLE_TVBOX_SUBSCRIBE                   | 是否启用 TVBOX 订阅功能                                      | true/false                  | false                                                        |
-| TVBOX_SUBSCRIBE_TOKEN                    | TVBOX 订阅 API 访问 Token，如启用TVBOX功能必须设置该项       | 任意字符串                  | (空)                                                         |
-| TVBOX_BLOCKED_SOURCES                    | TVBOX 订阅屏蔽源列表（多个源用逗号分隔，匹配视频源的 key）   | 逗号分隔的源 key            | (空)                                                         |
-| TVBOX_BRIDGE_URL                         | TVBox 桥接服务地址；后台启用桥接且桥接地址留空时使用          | HTTP/HTTPS URL              | (空)                                                         |
-| TVBOX_BRIDGE_TOKEN                       | TVBox 桥接认证 Token；后台 Token 留空时使用                 | 任意字符串                  | (空)                                                         |
-| WATCH_ROOM_ENABLED                       | 是否启用观影室功能（vercel部署不支持该功能，可使用外部服务器） | true/false                  | false                                                        |
-| WATCH_ROOM_SERVER_TYPE                   | 观影室服务器类型                                             | internal/external           | internal                                                     |
-| WATCH_ROOM_EXTERNAL_SERVER_URL           | 外部观影室服务器地址（当 SERVER_TYPE 为 external 时必填）    | WebSocket URL               | (空)                                                         |
-| WATCH_ROOM_EXTERNAL_SERVER_AUTH          | 外部观影室服务器认证令牌（当 SERVER_TYPE 为 external 时必填） | 任意字符串                  | (空)                                                         |
-| WATCH_ROOM_EXTERNAL_APP_ID               | 外部观影室应用隔离 ID（多个应用共用同一外部服务器时隔离房间，建议使用随机长字符串） | 任意字符串 | (空) |
-| NEXT_PUBLIC_VOICE_CHAT_STRATEGY          | 观影室语音聊天策略                                           | webrtc-fallback/server-only | webrtc-fallback                                              |
-| NEXT_PUBLIC_ENABLE_OFFLINE_DOWNLOAD      | 是否启用服务器离线下载功能（开启后也仅管理员和站长可用）     | true/false                  | false                                                        |
-| OFFLINE_DOWNLOAD_DIR                     | 离线下载文件存储目录                                         | 任意有效路径                | /data                                                        |
-| OFFLINE_DOWNLOAD_PROXY                   | 离线下载代理                                                 | http://host:port         | (空)                                                         |
-| VIDEOINFO_CACHE_MINUTES                  | 私人影库视频信息在内存中的缓存时长（分钟）                   | 正整数                      | 1440（1天）                                                  |
-| NEXT_PUBLIC_ENABLE_SOURCE_SEARCH         | 是否开启源站寻片功能                                         | true/false                  | true                                                         |
-| MAX_PLAY_RECORDS_PER_USER                | 单个用户播放记录清理阈值（超过此数量将自动清理旧记录）       | 正整数                      | 100                                                          |
-| MAX_MANGA_HISTORY_PER_USER              | 单个用户漫画阅读历史保留上限 | 正整数                      | 100                                                          |
-| MAGNET_HEALTH_MAX_CONCURRENT             | 动漫磁力测活全站同时进行的最大任务数（进程内）               | 1-100                       | 10                                                           |
-| INIT_CONFIG                              | 初始配置（JSON 格式，包含 api_site、custom_category、lives 等） | JSON 字符串                 | (空)                                                         |
-| CONFIG_SUBSCRIPTION_URL                  | 配置订阅 URL（Base58 编码的配置文件地址，优先级高于 INIT_CONFIG） | URL                         | (空)                                                         |
-| CONFIG_SUBSCRIPTION_PROXY                | 拉取配置代理（拉取配置订阅时使用的 HTTP 代理）               | URL                         | (空)                                                         |
-| TMDB_API_KEY                             | TMDB API 密钥                                                | 任意字符串                  | (空)                                                         |
-| TMDB_PROXY                               | TMDB 代理地址                                                | URL                         | (空)                                                         |
-| TMDB_REVERSE_PROXY                       | TMDB 反向代理地址                                            | URL                         | (空)                                                         |
-| DANMAKU_API_BASE                         | 弹幕 API 地址                                                | URL                         | http://localhost:9321                                        |
-| DANMAKU_API_TOKEN                        | 弹幕 API Token                                               | 任意字符串                  | 87654321                                                     |
-| DATA_MIGRATION_CHUNK_SIZE                | 数据迁移批处理大小（控制导入导出时每批处理的用户数量和数据条数） | 正整数                      | 10                                                           |
-| QR_LOGIN_STORE_MODE                      | 电视端扫码登录状态存储模式；serverless环境下多节点内存状态不可靠。 | auto、memory、hybrid、shared | auto                                                         |
-| WEB_PUSH_PROXY                           | Web Push 服务端发送代理地址，用于服务器访问 FCM 等 Push endpoint | HTTP/HTTPS 代理 URL          | (空)                                                         |
-| WEB_PUSH_BASEURL                         | Web Push endpoint 反向代理 Base URL；支持 `{endpoint}`（URL编码）和 `{raw_endpoint}`（不编码）占位符 | URL                         | (空)                                                         |
-| TELEGRAM_BOT_TOKEN                       | Telegram Bot Token，用于 Bot 登录、绑定和通知推送             | BotFather 生成的 token       | (空)                                                         |
-| TELEGRAM_BOT_USERNAME                    | Telegram Bot 用户名（不含或包含 @ 均可）                      | bot username                | (空)                                                         |
-| TELEGRAM_WEBHOOK_SECRET                  | Telegram Webhook Secret；Webhook 路径为 `/api/telegram/webhook/<secret>` | 随机长字符串                | (空)                                                         |
-| TELEGRAM_API_PROXY                       | Telegram Bot API 系统代理（Node 部署可用，Cloudflare/Edge 会忽略） | HTTP/HTTPS 代理 URL         | (空)                                                         |
-| TELEGRAM_API_BASE_URL                    | Telegram Bot API 反代 Base URL，用于替换 `https://api.telegram.org` | URL                         | (空)                                                         |
-| TELEGRAM_LOGIN_ENABLED                   | 是否启用 Telegram 快捷登录                                    | true/false                  | true                                                         |
-| TELEGRAM_BINDING_ENABLED                 | 是否启用 Telegram 账号绑定                                    | true/false                  | true                                                         |
-| TELEGRAM_NOTIFICATIONS_ENABLED           | 是否启用 Telegram 通知推送                                    | true/false                  | true                                                         |
-| TELEGRAM_DEFAULT_NOTIFICATIONS           | 新绑定 Telegram 用户是否默认开启通知                          | true/false                  | true                                                         |
-
+| 变量                                     | 说明                                                                                                                                                                                              | 可选值                                           | 默认值                                                                                                                     |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| USERNAME                                 | 站长账号                                                                                                                                                                                          | 任意字符串                                       | Cloudflare 为 `admin`；自托管无默认                                                                                        |
+| PASSWORD                                 | 站长密码；自托管必填，Cloudflare 可选（不设置时走 `/setup`）                                                                                                                                      | 任意字符串                                       | 自托管必填；Cloudflare 可选                                                                                                |
+| CRON_PASSWORD                            | 定时任务 API 访问密码（用于保护 /api/cron 端点，可选）                                                                                                                                            | 任意字符串                                       | mtvpls                                                                                                                     |
+| CRON_WAIT_FOR_COMPLETION                 | 定时任务接口是否等待任务完全结束后再返回响应（true 时返回 200，false 时立即返回 202）。部署在 serverless 平台（如 Vercel）时建议设置为 true，否则响应返回后异步执行可能会被平台杀后台导致任务中断 | true/false                                       | false                                                                                                                      |
+| CRON_USER_BATCH_SIZE                     | 定时任务用户批处理大小（控制并发处理的用户数量，影响播放记录和收藏更新任务的并发性能）                                                                                                            | 正整数                                           | 3                                                                                                                          |
+| SITE_BASE                                | 站点 url                                                                                                                                                                                          | 形如 https://example.com                         | 空                                                                                                                         |
+| NEXT_PUBLIC_SITE_NAME                    | 站点名称                                                                                                                                                                                          | 任意字符串                                       | MoonTV                                                                                                                     |
+| ANNOUNCEMENT                             | 站点公告                                                                                                                                                                                          | 任意字符串                                       | 本网站仅提供影视信息搜索服务，所有内容均来自第三方网站。本站不存储任何视频资源，不对任何内容的准确性、合法性、完整性负责。 |
+| ANNOUNCEMENT_DISPLAY_MODE                | 公告显示模式                                                                                                                                                                                      | once、every                                      | once                                                                                                                       |
+| NEXT_PUBLIC_STORAGE_TYPE                 | 播放记录/收藏的存储方式；Cloudflare 只能是 `d1`（推荐）或 `kv`                                                                                                                                    | redis、kvrocks、upstash、d1、kv、turso、postgres | 无默认，必填字段                                                                                                           |
+| KVROCKS_URL                              | kvrocks 连接 url                                                                                                                                                                                  | 连接 url                                         | 空                                                                                                                         |
+| REDIS_URL                                | redis 连接 url                                                                                                                                                                                    | 连接 url                                         | 空                                                                                                                         |
+| UPSTASH_URL                              | upstash redis 连接 url                                                                                                                                                                            | 连接 url                                         | 空                                                                                                                         |
+| UPSTASH_TOKEN                            | upstash redis 连接 token                                                                                                                                                                          | 连接 token                                       | 空                                                                                                                         |
+| TURSO_URL                                | Turso (libSQL) 数据库连接 url                                                                                                                                                                     | libsql://xxx.turso.io                            | 空                                                                                                                         |
+| TURSO_TOKEN                              | Turso (libSQL) 数据库访问令牌                                                                                                                                                                     | 访问令牌                                         | 空                                                                                                                         |
+| NEXT_PUBLIC_SEARCH_MAX_PAGE              | 搜索接口可拉取的最大页数                                                                                                                                                                          | 1-50                                             | 5                                                                                                                          |
+| NEXT_PUBLIC_DOUBAN_PROXY_TYPE            | 豆瓣数据源请求方式                                                                                                                                                                                | 见下方                                           | direct                                                                                                                     |
+| NEXT_PUBLIC_DOUBAN_PROXY                 | 自定义豆瓣数据代理 URL                                                                                                                                                                            | url prefix                                       | (空)                                                                                                                       |
+| NEXT_PUBLIC_DOUBAN_IMAGE_PROXY_TYPE      | 豆瓣图片代理类型                                                                                                                                                                                  | 见下方                                           | direct                                                                                                                     |
+| NEXT_PUBLIC_DOUBAN_IMAGE_PROXY           | 自定义豆瓣图片代理 URL                                                                                                                                                                            | url prefix                                       | (空)                                                                                                                       |
+| NEXT_PUBLIC_DISABLE_YELLOW_FILTER        | 关闭色情内容过滤                                                                                                                                                                                  | true/false                                       | false                                                                                                                      |
+| NEXT_PUBLIC_FLUID_SEARCH                 | 是否开启搜索接口流式输出                                                                                                                                                                          | true/ false                                      | true                                                                                                                       |
+| NEXT_PUBLIC_PROXY_M3U8_TOKEN             | M3U8 代理 API 鉴权 Token（外部播放器跳转时的鉴权 token，不填为无鉴权）                                                                                                                            | 任意字符串                                       | (空)                                                                                                                       |
+| NEXT_PUBLIC_DANMAKU_CACHE_EXPIRE_MINUTES | 弹幕缓存失效时间（分钟数，设为 0 时不缓存）                                                                                                                                                       | 0 或正整数                                       | 4320（3 天）                                                                                                               |
+| ENABLE_TV_MODE                           | 是否启用 TV 模式；设为 false 后 /tv 不可访问，且不启动电视遥控 Socket.IO 监听                                                                                                                     | true/false                                       | true                                                                                                                       |
+| ENABLE_TVBOX_SUBSCRIBE                   | 是否启用 TVBOX 订阅功能                                                                                                                                                                           | true/false                                       | false                                                                                                                      |
+| TVBOX_SUBSCRIBE_TOKEN                    | TVBOX 订阅 API 访问 Token，如启用 TVBOX 功能必须设置该项                                                                                                                                          | 任意字符串                                       | (空)                                                                                                                       |
+| TVBOX_BLOCKED_SOURCES                    | TVBOX 订阅屏蔽源列表（多个源用逗号分隔，匹配视频源的 key）                                                                                                                                        | 逗号分隔的源 key                                 | (空)                                                                                                                       |
+| TVBOX_BRIDGE_URL                         | TVBox 桥接服务地址；后台启用桥接且桥接地址留空时使用                                                                                                                                              | HTTP/HTTPS URL                                   | (空)                                                                                                                       |
+| TVBOX_BRIDGE_TOKEN                       | TVBox 桥接认证 Token；后台 Token 留空时使用                                                                                                                                                       | 任意字符串                                       | (空)                                                                                                                       |
+| WATCH_ROOM_ENABLED                       | 是否启用观影室功能（vercel 部署不支持该功能，可使用外部服务器）                                                                                                                                   | true/false                                       | false                                                                                                                      |
+| WATCH_ROOM_SERVER_TYPE                   | 观影室服务器类型                                                                                                                                                                                  | internal/external                                | internal                                                                                                                   |
+| WATCH_ROOM_EXTERNAL_SERVER_URL           | 外部观影室服务器地址（当 SERVER_TYPE 为 external 时必填）                                                                                                                                         | WebSocket URL                                    | (空)                                                                                                                       |
+| WATCH_ROOM_EXTERNAL_SERVER_AUTH          | 外部观影室服务器认证令牌（当 SERVER_TYPE 为 external 时必填）                                                                                                                                     | 任意字符串                                       | (空)                                                                                                                       |
+| WATCH_ROOM_EXTERNAL_APP_ID               | 外部观影室应用隔离 ID（多个应用共用同一外部服务器时隔离房间，建议使用随机长字符串）                                                                                                               | 任意字符串                                       | (空)                                                                                                                       |
+| NEXT_PUBLIC_VOICE_CHAT_STRATEGY          | 观影室语音聊天策略                                                                                                                                                                                | webrtc-fallback/server-only                      | webrtc-fallback                                                                                                            |
+| NEXT_PUBLIC_ENABLE_OFFLINE_DOWNLOAD      | 是否启用服务器离线下载功能（开启后也仅管理员和站长可用）                                                                                                                                          | true/false                                       | false                                                                                                                      |
+| OFFLINE_DOWNLOAD_DIR                     | 离线下载文件存储目录                                                                                                                                                                              | 任意有效路径                                     | /data                                                                                                                      |
+| OFFLINE_DOWNLOAD_PROXY                   | 离线下载代理                                                                                                                                                                                      | http://host:port                                 | (空)                                                                                                                       |
+| VIDEOINFO_CACHE_MINUTES                  | 私人影库视频信息在内存中的缓存时长（分钟）                                                                                                                                                        | 正整数                                           | 1440（1 天）                                                                                                               |
+| NEXT_PUBLIC_ENABLE_SOURCE_SEARCH         | 是否开启源站寻片功能                                                                                                                                                                              | true/false                                       | true                                                                                                                       |
+| MAX_PLAY_RECORDS_PER_USER                | 单个用户播放记录清理阈值（超过此数量将自动清理旧记录）                                                                                                                                            | 正整数                                           | 100                                                                                                                        |
+| MAX_MANGA_HISTORY_PER_USER               | 单个用户漫画阅读历史保留上限                                                                                                                                                                      | 正整数                                           | 100                                                                                                                        |
+| MAGNET_HEALTH_MAX_CONCURRENT             | 动漫磁力测活全站同时进行的最大任务数（进程内）                                                                                                                                                    | 1-100                                            | 10                                                                                                                         |
+| INIT_CONFIG                              | 初始配置（JSON 格式，包含 api_site、custom_category、lives 等）                                                                                                                                   | JSON 字符串                                      | (空)                                                                                                                       |
+| CONFIG_SUBSCRIPTION_URL                  | 配置订阅 URL（Base58 编码的配置文件地址，优先级高于 INIT_CONFIG）                                                                                                                                 | URL                                              | (空)                                                                                                                       |
+| CONFIG_SUBSCRIPTION_PROXY                | 拉取配置代理（拉取配置订阅时使用的 HTTP 代理）                                                                                                                                                    | URL                                              | (空)                                                                                                                       |
+| TMDB_API_KEY                             | TMDB API 密钥（可选）                                                                                                                                                                             | 任意字符串                                       | (空)                                                                                                                       |
+| TMDB_PROXY                               | TMDB 代理地址                                                                                                                                                                                     | URL                                              | (空)                                                                                                                       |
+| TMDB_REVERSE_PROXY                       | TMDB 反向代理地址                                                                                                                                                                                 | URL                                              | (空)                                                                                                                       |
+| DANMAKU_API_BASE                         | 弹幕 API 地址                                                                                                                                                                                     | URL                                              | http://localhost:9321                                                                                                      |
+| DANMAKU_API_TOKEN                        | 弹幕 API Token                                                                                                                                                                                    | 任意字符串                                       | 87654321                                                                                                                   |
+| DATA_MIGRATION_CHUNK_SIZE                | 数据迁移批处理大小（控制导入导出时每批处理的用户数量和数据条数）                                                                                                                                  | 正整数                                           | 10                                                                                                                         |
+| QR_LOGIN_STORE_MODE                      | 电视端扫码登录状态存储模式；serverless 环境下多节点内存状态不可靠。                                                                                                                               | auto、memory、hybrid、shared                     | auto                                                                                                                       |
+| WEB_PUSH_PROXY                           | Web Push 服务端发送代理地址，用于服务器访问 FCM 等 Push endpoint                                                                                                                                  | HTTP/HTTPS 代理 URL                              | (空)                                                                                                                       |
+| WEB_PUSH_BASEURL                         | Web Push endpoint 反向代理 Base URL；支持 `{endpoint}`（URL 编码）和 `{raw_endpoint}`（不编码）占位符                                                                                             | URL                                              | (空)                                                                                                                       |
+| TELEGRAM_BOT_TOKEN                       | Telegram Bot Token，用于 Bot 登录、绑定和通知推送                                                                                                                                                 | BotFather 生成的 token                           | (空)                                                                                                                       |
+| TELEGRAM_BOT_USERNAME                    | Telegram Bot 用户名（不含或包含 @ 均可）                                                                                                                                                          | bot username                                     | (空)                                                                                                                       |
+| TELEGRAM_WEBHOOK_SECRET                  | Telegram Webhook Secret；Webhook 路径为 `/api/telegram/webhook/<secret>`                                                                                                                          | 随机长字符串                                     | (空)                                                                                                                       |
+| TELEGRAM_API_PROXY                       | Telegram Bot API 系统代理（Node 部署可用，Cloudflare/Edge 会忽略）                                                                                                                                | HTTP/HTTPS 代理 URL                              | (空)                                                                                                                       |
+| TELEGRAM_API_BASE_URL                    | Telegram Bot API 反代 Base URL，用于替换 `https://api.telegram.org`                                                                                                                               | URL                                              | (空)                                                                                                                       |
+| TELEGRAM_LOGIN_ENABLED                   | 是否启用 Telegram 快捷登录                                                                                                                                                                        | true/false                                       | true                                                                                                                       |
+| TELEGRAM_BINDING_ENABLED                 | 是否启用 Telegram 账号绑定                                                                                                                                                                        | true/false                                       | true                                                                                                                       |
+| TELEGRAM_NOTIFICATIONS_ENABLED           | 是否启用 Telegram 通知推送                                                                                                                                                                        | true/false                                       | true                                                                                                                       |
+| TELEGRAM_DEFAULT_NOTIFICATIONS           | 新绑定 Telegram 用户是否默认开启通知                                                                                                                                                              | true/false                                       | true                                                                                                                       |
 
 ### Telegram Bot 配置
 
@@ -614,8 +583,6 @@ NEXT_PUBLIC_VOICE_CHAT_STRATEGY 选项解释：
 
 4. 重启应用即可使用外部观影室服务器
 
-
-
 ## 弹幕后端部署
 
 要使用弹幕功能，需要额外部署弹幕 API 后端服务。
@@ -623,18 +590,12 @@ NEXT_PUBLIC_VOICE_CHAT_STRATEGY 选项解释：
 ### 部署步骤
 
 1. 按照[danmu_api](https://github.com/huangxd-/danmu_api.git)教程部署后端
-2. 建议配置SOURCE_ORDER或PLATFORM_ORDER环境变量，默认弹幕源很少
+2. 建议配置 SOURCE_ORDER 或 PLATFORM_ORDER 环境变量，默认弹幕源很少
 3. 在管理面板设置后端地址
 
+## 超分功能说明
 
-
-
-##  超分功能说明
-
-超分功能需要浏览器支持webgpu并且你的浏览器环境不能是http（如非要在http中使用，需要在浏览器端设置允许不安全的内容）
-
-
-
+超分功能需要浏览器支持 webgpu 并且你的浏览器环境不能是 http（如非要在 http 中使用，需要在浏览器端设置允许不安全的内容）
 
 ## AndroidTV 使用
 
@@ -671,7 +632,7 @@ NEXT_PUBLIC_VOICE_CHAT_STRATEGY 选项解释：
 
 ### 部署要求
 
-1. **设置环境变量 `PASSWORD`**：为您的实例设置一个强密码
+1. **设置站长密码**：自托管部署设置环境变量 `PASSWORD`；Cloudflare 部署在首次访问时通过 `/setup` 设置（也可以显式配置 `PASSWORD` 跳过引导）
 2. **仅供个人使用**：请勿将您的实例链接公开分享或传播
 3. **遵守当地法律**：请确保您的使用行为符合当地法律法规
 
