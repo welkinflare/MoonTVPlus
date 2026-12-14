@@ -2,7 +2,15 @@
 
 'use client';
 
-import { AlertCircle, CheckCircle, Eye, EyeOff, Send, User, Lock } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle,
+  Eye,
+  EyeOff,
+  Lock,
+  Send,
+  User,
+} from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState } from 'react';
 
@@ -111,6 +119,7 @@ function LoginPageClient() {
   const [telegramLoginEnabled, setTelegramLoginEnabled] = useState(false);
   const [telegramLoginLoading, setTelegramLoginLoading] = useState(false);
   const [telegramLoginHint, setTelegramLoginHint] = useState<string | null>(null);
+  const [needsSetup, setNeedsSetup] = useState(false);
 
   const { siteName } = useSite();
 
@@ -173,6 +182,32 @@ function LoginPageClient() {
         }
       }
     }
+  }, []);
+
+  // 只在 Cloudflare 部署下询问是否需要首次初始化，避免本地多余请求。
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const isCloudflare = Boolean(
+      (window as any).RUNTIME_CONFIG?.IS_CLOUDFLARE
+    );
+    if (!isCloudflare) return;
+
+    let cancelled = false;
+    fetch('/api/setup/status', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.needsSetup === true) {
+          setNeedsSetup(true);
+        }
+      })
+      .catch(() => {
+        // 读取失败时不显示提示，登录流程不受影响
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // 加载Cloudflare Turnstile脚本
@@ -444,6 +479,19 @@ function LoginPageClient() {
           >
             {loading ? '登录中...' : '登录'}
           </button>
+
+          {/* 首次使用初始化提示（仅 Cloudflare 部署且尚未创建 owner） */}
+          {needsSetup && (
+            <div className='text-center'>
+              <button
+                type='button'
+                onClick={() => router.push('/setup')}
+                className='text-sm text-green-600 dark:text-green-400 hover:text-green-700 dark:hover:text-green-300 transition-colors'
+              >
+                首次使用，请先初始化管理员
+              </button>
+            </div>
+          )}
 
           {/* 注册按钮 */}
           {siteConfig?.EnableRegistration && shouldAskUsername && (

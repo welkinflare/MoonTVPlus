@@ -317,6 +317,8 @@ export default async function RootLayout({
   const runtimeConfig = {
     STORAGE_TYPE: runtimeStorageType,
     DISPLAY_STORAGE_TYPE: displayStorageType,
+    // 供客户端决定是否请求 /api/setup/status 之类的 Cloudflare 专属接口
+    IS_CLOUDFLARE: isCloudflare,
     LOCAL_SETTINGS_SYNC_MODE: localSettingsSyncMode,
     DOUBAN_PROXY_TYPE: doubanProxyType,
     DOUBAN_PROXY: doubanProxy,
