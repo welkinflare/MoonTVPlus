@@ -15,6 +15,11 @@
  * Upstream: opennextjs/opennextjs-cloudflare#1232, #1380, cloudflare/workers-sdk#10236.
  * The rule itself is `removeMiddlewareManifestRule` in @opennextjs/aws `patchNextServer`.
  *
+ * The script is idempotent (safe to chain after a build and before a deploy) and fails
+ * loudly on drift: if a handler still references `middlewareManifestPath` but the method
+ * body is neither the known buggy form nor `return null`, we cannot tell whether the
+ * worker is safe, so the run exits non-zero instead of shipping a Worker that 500s.
+ *
  * Remove this script once `pnpm build:cloudflare` produces a bundle that already returns
  * `null` from `getMiddlewareManifest`.
  */
@@ -23,10 +28,13 @@
 const fs = require('fs');
 const path = require('path');
 
-const UNPATCHED_CALL = 'require(this.middlewareManifestPath)';
+const MANIFEST_REFERENCE = 'middlewareManifestPath';
+const BUGGY_CALL = /\brequire\s*\(\s*this\.middlewareManifestPath\s*\)/;
+const PATCHED_BODY = /^\s*return\s+null\s*;?\s*$/;
+const METHOD_START = /getMiddlewareManifest\s*\(\s*\)\s*\{/g;
+const BUGGY_METHOD =
+  /getMiddlewareManifest\s*\(\s*\)\s*\{[^{}]*\brequire\s*\(\s*this\.middlewareManifestPath\s*\)[^{}]*\}/;
 const PATCHED_METHOD = 'getMiddlewareManifest(){return null}';
-const METHOD_PATTERN =
-  /getMiddlewareManifest\(\)\{[^{}]*require\(this\.middlewareManifestPath\)[^{}]*\}/;
 
 const serverFunctionsDir = path.join(
   __dirname,
@@ -49,6 +57,34 @@ function findHandlerFiles(dir, depth = 0) {
   return found;
 }
 
+/**
+ * Classify every `getMiddlewareManifest()` definition in the bundle.
+ *
+ * - `buggy`: body loads the manifest through a dynamic `require`.
+ * - `patched`: body is a bare `return null` (what OpenNext's rule produces).
+ * - `drift`: anything else; we cannot prove the worker is safe.
+ */
+function analyzeHandler(code) {
+  const states = [];
+  const matcher = new RegExp(METHOD_START.source, 'g');
+  let match;
+  while ((match = matcher.exec(code)) !== null) {
+    const bodyStart = match.index + match[0].length;
+    const bodyEnd = code.indexOf('}', bodyStart);
+    const body =
+      bodyEnd === -1
+        ? code.slice(bodyStart, bodyStart + 200)
+        : code.slice(bodyStart, bodyEnd);
+
+    let state = 'drift';
+    if (PATCHED_BODY.test(body)) state = 'patched';
+    else if (BUGGY_CALL.test(body)) state = 'buggy';
+
+    states.push({ state, body: body.trim().slice(0, 120) });
+  }
+  return states;
+}
+
 const handlers = findHandlerFiles(serverFunctionsDir);
 if (handlers.length === 0) {
   console.error(
@@ -58,20 +94,58 @@ if (handlers.length === 0) {
 }
 
 let patchedCount = 0;
+let alreadyPatchedCount = 0;
+let notApplicableCount = 0;
 
 for (const handler of handlers) {
   const original = fs.readFileSync(handler, 'utf8');
   const relative = path.relative(process.cwd(), handler);
+  const states = analyzeHandler(original);
+  const drift = states.filter((entry) => entry.state === 'drift');
+  const buggy = states.filter((entry) => entry.state === 'buggy');
 
-  if (!original.includes(UNPATCHED_CALL)) {
-    console.log(
-      `patch-opennext-middleware-manifest: ${relative} already patched, nothing to do`
+  if (drift.length > 0) {
+    console.error(
+      `patch-opennext-middleware-manifest: unrecognized getMiddlewareManifest() body in ${relative}: ${JSON.stringify(
+        drift[0].body
+      )}`
     );
-    continue;
+    console.error(
+      'The OpenNext output changed; verify the bundle manually, then update this script or the @opennextjs/cloudflare version.'
+    );
+    process.exit(1);
   }
 
-  const patched = original.replace(METHOD_PATTERN, PATCHED_METHOD);
-  if (patched === original || patched.includes(UNPATCHED_CALL)) {
+  if (buggy.length === 0) {
+    if (states.length > 0) {
+      alreadyPatchedCount += 1;
+      console.log(
+        `patch-opennext-middleware-manifest: ${relative} already patched, nothing to do`
+      );
+      continue;
+    }
+    if (!original.includes(MANIFEST_REFERENCE)) {
+      notApplicableCount += 1;
+      console.log(
+        `patch-opennext-middleware-manifest: getMiddlewareManifest call site not found in ${relative} (bug not applicable), nothing to do`
+      );
+      continue;
+    }
+    console.error(
+      `patch-opennext-middleware-manifest: ${relative} references ${MANIFEST_REFERENCE} but no getMiddlewareManifest() definition was found.`
+    );
+    console.error(
+      'The OpenNext output changed; verify the bundle manually, then update this script or the @opennextjs/cloudflare version.'
+    );
+    process.exit(1);
+  }
+
+  const patchedCode = original.replace(BUGGY_METHOD, PATCHED_METHOD);
+  const remaining = analyzeHandler(patchedCode);
+  if (
+    patchedCode === original ||
+    remaining.some((entry) => entry.state !== 'patched')
+  ) {
     console.error(
       `patch-opennext-middleware-manifest: could not rewrite getMiddlewareManifest in ${relative}.`
     );
@@ -81,13 +155,13 @@ for (const handler of handlers) {
     process.exit(1);
   }
 
-  fs.writeFileSync(handler, patched);
+  fs.writeFileSync(handler, patchedCode);
   patchedCount += 1;
   console.log(
-    `patch-opennext-middleware-manifest: patched ${relative} (getMiddlewareManifest -> null)`
+    `patch-opennext-middleware-manifest: patched ${relative} (getMiddlewareManifest -> return null)`
   );
 }
 
 console.log(
-  `patch-opennext-middleware-manifest: ${patchedCount} handler(s) patched, ${handlers.length} checked`
+  `patch-opennext-middleware-manifest: ${patchedCount} handler(s) patched, ${alreadyPatchedCount} already patched, ${notApplicableCount} not applicable, ${handlers.length} checked`
 );
