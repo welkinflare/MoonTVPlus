@@ -14,6 +14,7 @@ const STORAGE_TYPE =
     | 'redis'
     | 'upstash'
     | 'kvrocks'
+    | 'kv'
     | 'd1'
     | 'postgres'
     | undefined) || 'localstorage';

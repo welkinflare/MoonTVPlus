@@ -14,6 +14,7 @@ const STORAGE_TYPE =
     | 'redis'
     | 'upstash'
     | 'kvrocks'
+    | 'kv'
     | undefined) || 'localstorage';
 
 function buildRefreshResponse(authToken?: string | null) {

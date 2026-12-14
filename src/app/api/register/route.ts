@@ -19,6 +19,7 @@ const STORAGE_TYPE =
     | 'redis'
     | 'upstash'
     | 'kvrocks'
+    | 'kv'
     | undefined) || 'localstorage';
 
 // 验证Cloudflare Turnstile Token

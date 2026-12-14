@@ -260,6 +260,7 @@ export async function registerTelegramUser(input: {
       | 'redis'
       | 'upstash'
       | 'kvrocks'
+      | 'kv'
       | undefined) || 'localstorage';
   if (storageType === 'localstorage') {
     throw new Error('localStorage 模式不支持注册功能');

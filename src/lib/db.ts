@@ -20,7 +20,8 @@ import {
   SkipConfig,
 } from './types';
 
-// storage type 常量: 'localstorage' | 'redis' | 'upstash' | 'kvrocks' | 'd1' | 'postgres' | 'turso'，默认 'localstorage'
+// storage type 常量: 'localstorage' | 'redis' | 'upstash' | 'kvrocks' | 'd1' | 'kv' | 'postgres' | 'turso'，默认 'localstorage'
+// 其中 Cloudflare 构建只支持 'd1' 与 'kv'（Workers D1 / Workers KV），其余后端保留给 Docker/自托管。
 const IS_CLOUDFLARE_BUILD =
   process.env.CF_PAGES === '1' || process.env.BUILD_TARGET === 'cloudflare';
 const STORAGE_TYPE =
@@ -30,6 +31,7 @@ const STORAGE_TYPE =
     | 'upstash'
     | 'kvrocks'
     | 'd1'
+    | 'kv'
     | 'postgres'
     | 'turso'
     | undefined) || 'localstorage';
@@ -65,6 +67,17 @@ function createStorage(): IStorage {
       // 动态导入 D1Storage 以避免客户端打包
       const { D1Storage } = require('./d1.db');
       return new D1Storage(d1Adapter);
+    case 'kv':
+      // CloudflareKvStorage 只能在服务端使用（Workers KV 绑定只在 Worker 里存在）
+      if (typeof window !== 'undefined') {
+        throw new Error(
+          'CloudflareKvStorage can only be used on the server side'
+        );
+      }
+      const kvBinding = getKvBinding();
+      // 动态导入 CloudflareKvStorage 以避免客户端打包
+      const { CloudflareKvStorage } = require('./kv.db');
+      return new CloudflareKvStorage(kvBinding);
     case 'postgres':
       // PostgresStorage 只能在服务端使用，客户端会报错
       if (typeof window !== 'undefined') {
@@ -189,6 +202,47 @@ function getD1Adapter(): any {
   db.pragma('busy_timeout = 5000'); // 避免启动阶段或并发写入时立即锁失败
 
   return new SQLiteAdapter(db);
+}
+
+/**
+ * 获取 Workers KV 绑定（懒加载）
+ * CloudflareKvStorage 直接持有 KV 绑定本身，所以这里用 Proxy 包一层：
+ * 第一次访问绑定上的方法时才调用 getCloudflareContext()，避免模块加载阶段就
+ * 依赖 Cloudflare 运行时（本地 dev / 测试里也能 require 到这个模块）。
+ */
+function getKvBinding(): any {
+  let cachedBinding: any = null;
+
+  return new Proxy(
+    {},
+    {
+      get(target, prop) {
+        // 懒加载：第一次访问时才获取真实的 KV 绑定
+        if (!cachedBinding) {
+          try {
+            const { getCloudflareContext } = require('@opennextjs/cloudflare');
+            const { env } = getCloudflareContext();
+
+            if (!env.KV) {
+              throw new Error(
+                'KV namespace binding (KV) not found in Cloudflare environment'
+              );
+            }
+
+            console.log('Using Cloudflare Workers KV');
+            cachedBinding = env.KV;
+          } catch (error) {
+            console.error('Failed to initialize Cloudflare KV:', error);
+            throw error;
+          }
+        }
+
+        const value = cachedBinding[prop];
+        // KV 绑定是平台对象，方法必须绑到真实对象上（this 不能是代理）
+        return typeof value === 'function' ? value.bind(cachedBinding) : value;
+      },
+    }
+  );
 }
 
 // 单例存储实例

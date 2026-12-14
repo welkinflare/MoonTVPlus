@@ -20,7 +20,8 @@ function isSyncStorageSupported(): boolean {
     storageType === 'turso' ||
     storageType === 'redis' ||
     storageType === 'upstash' ||
-    storageType === 'kvrocks'
+    storageType === 'kvrocks' ||
+    storageType === 'kv'
   );
 }
 

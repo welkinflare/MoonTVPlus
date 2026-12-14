@@ -2356,6 +2356,7 @@ export const UserMenu: React.FC = () => {
       'redis',
       'upstash',
       'kvrocks',
+      'kv',
     ]);
     const username = getAuthInfoFromBrowserCookie()?.username;
     const enabled =
