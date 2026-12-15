@@ -1,9 +1,13 @@
 /* eslint-disable no-console, @typescript-eslint/no-explicit-any, @typescript-eslint/no-non-null-assertion */
 
 import { AdminConfig } from './admin.types';
-import { MusicPlayRecord } from './db.client';
-import { MangaReadRecord, MangaShelfItem } from './manga.types';
 import { BookReadRecord, BookShelfItem } from './book.types';
+import { MusicPlayRecord } from './db.client';
+import {
+  createBuildTimeKvNamespace,
+  isNextProductionBuild,
+} from './kv-build-stub';
+import { MangaReadRecord, MangaShelfItem } from './manga.types';
 import {
   MusicV2HistoryRecord,
   MusicV2PlaylistItem,
@@ -213,6 +217,11 @@ function getD1Adapter(): any {
  * 依赖 Cloudflare 运行时（本地 dev / 测试里也能 require 到这个模块）。
  */
 function getKvBinding(): any {
+  // 构建期没有 Cloudflare 上下文；用内存实现喂给预渲染，避免刷 ERROR。
+  if (isNextProductionBuild()) {
+    return createBuildTimeKvNamespace();
+  }
+
   let cachedBinding: any = null;
 
   return new Proxy(

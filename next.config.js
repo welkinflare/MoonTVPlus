@@ -62,15 +62,9 @@ const createNextConfig = (phase) => {
   // OpenNext/esbuild 使用 workerd condition 解析依赖。
   // @libsql/* 等包有 workerd 专用入口（如 web.cjs），Next NFT 默认只追踪 node 入口，
   // 导致 .open-next 里缺少 web.cjs 并报 Could not resolve "@libsql/isomorphic-ws"。
-  // 声明为 server external 后，OpenNext 会完整拷贝这些包并应用 workerd 导出。
+  // Next 14 只识别 experimental.serverComponentsExternalPackages（见下方），
+  // 顶层 serverExternalPackages 是 Next 15 的字段，写在这里只会触发配置警告。
   // 参见: https://opennext.js.org/cloudflare/howtos/workerd
-  serverExternalPackages: [
-    '@libsql/client',
-    '@libsql/hrana-client',
-    '@libsql/isomorphic-ws',
-    '@libsql/isomorphic-fetch',
-    'libsql',
-  ],
 
   experimental: {
     // Next.js 14 的 Android 原生 SWC 已停止发布，Termux 使用 WASM 编译器。
@@ -78,7 +72,7 @@ const createNextConfig = (phase) => {
     instrumentationHook: process.env.NODE_ENV === 'production' && !isEdgeBuild,
     optimizePackageImports: optimizedPackageImports,
     webpackBuildWorker: !isEdgeBuild,
-    // Next 14.2 仍可能读取此字段；与 serverExternalPackages 保持一致
+    // Next 14.2 读取该字段；与 OpenNext 的 workerd 入口保持一致
     serverComponentsExternalPackages: [
       '@libsql/client',
       '@libsql/hrana-client',
